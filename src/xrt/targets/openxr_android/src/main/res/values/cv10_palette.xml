@@ -1,0 +1,9 @@
+<resources>
+    <color name="cv10_ui_primary">#23655C</color>
+    <color name="cv10_ui_on_primary">#FFFFFF</color>
+    <color name="cv10_ui_tint">#D7EEE8</color>
+    <color name="cv10_ui_ink">#11221E</color>
+    <color name="cv10_ui_surface">#F8FAF7</color>
+    <color name="cv10_ui_container">#ECF2EE</color>
+    <color name="cv10_ui_muted">#53645F</color>
+</resources>

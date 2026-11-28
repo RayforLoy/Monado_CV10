@@ -98,17 +98,20 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
         worker.execute(() -> {
             int result;
             int[] layout = null;
-            boolean suspended = false;
+            boolean suspended = false, paired = false;
+            int savedMode = 0;
             try {
                 result = remote.activateForWindow(rotation, preferOverlay);
                 if (result == ICv10PhonePad.DECOR) {
                     layout = remote.getLayout();
                     suspended = remote.isSuspended();
+                    paired = remote.pairedPc(); savedMode = remote.gamepadMode();
                 }
             }
             catch (RemoteException | RuntimeException e) { result = ICv10PhonePad.INACTIVE; }
             final int mode = result;
-            final boolean initiallySuspended = suspended;
+            final boolean initiallySuspended = suspended, pcAvailable = paired;
+            final int initialMode = savedMode;
             final Cv10PhonePadLayout settings = Cv10PhonePadLayout.fromWire(layout);
             ui.post(() -> {
                 if (closed || generation != epoch) return;
@@ -131,6 +134,8 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                     }
                     @Override public void recenter() { send(remote::recenter); }
                     @Override public void screenshot() { send(remote::screenshot); }
+                    @Override public boolean paired() { return pcAvailable; }
+                    @Override public void gamepad(int mode, int[] state) { send(() -> remote.gamepad(mode,state)); }
                     @Override public void volume(float fraction) { send(() -> remote.setVolume(fraction)); }
                     @Override public void suspend(boolean value) {
                         send(() -> {
@@ -143,6 +148,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                         });
                     }
                 });
+                panel.restoreMode(initialMode);
                 panel.setSuspended(initiallySuspended);
                 Cv10PhonePadBrightness.bind(panel, owner.getWindow());
                 ((ViewGroup) decor()).addView(panel, new ViewGroup.LayoutParams(-1,-1));

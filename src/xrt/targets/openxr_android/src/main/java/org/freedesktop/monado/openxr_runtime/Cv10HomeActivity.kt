@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: BSL-1.0
+package org.freedesktop.monado.openxr_runtime
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import android.content.*
+import android.hardware.display.DisplayManager
+import android.hardware.usb.UsbManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.*
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigationrail.NavigationRailView
+import dagger.hilt.android.AndroidEntryPoint
+import org.freedesktop.monado.android_common.AboutActivity
+import org.freedesktop.monado.android_common.Cv10UsbAccess
+import org.freedesktop.monado.auxiliary.MonadoView
+import org.freedesktop.monado.auxiliary.Cv10DisplayPortDiagnostics
+import org.freedesktop.monado.auxiliary.Cv10RefreshLease
+import java.util.concurrent.Executors
+import javax.inject.Inject
+import org.freedesktop.monado.openxr_runtime.R.string as S
+
+@AndroidEntryPoint
+class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
+    @Inject lateinit var actions: AboutMenuWithCardboard
+    private lateinit var page: LinearLayout
+    private lateinit var nav: NavigationBarView
+    private val directLaunch = Cv10DirectLaunch(this)
+    private var appsGeneration = 0
+    private val appWorker = Executors.newSingleThreadExecutor()
+    private val modelPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            appWorker.execute {
+                val result = runCatching { org.freedesktop.monado.auxiliary.Cv10ModelStore.importModel(this,it) }
+                runOnUiThread { if (!isDestroyed) message(result.exceptionOrNull()?.localizedMessage ?: getString(S.desk_model_done)) }
+            }
+        }
+    }
+    private val worker = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+    private val refreshDevice = Runnable {
+        if (isResumed && section == DEVICE) device()
+        if (isResumed && section == SETTINGS && sub == S.desk_refresh) render()
+    }
+    private var brokerSlow = false
+    private val brokerDeadline = Runnable { brokerSlow = querying; notifyDevice() }
+    private var section = DEVICE
+    private var sub = 0
+    private var active: String? = null
+    private var checked = false
+    private var isResumed = false
+    private var querying = false
+    private var queryAgain = false
+    private var displayedStatus = ""
+    private val dm by lazy { getSystemService(DisplayManager::class.java) }
+    private val usb by lazy { getSystemService(UsbManager::class.java) }
+    private val refreshUi by lazy { Cv10RatePage(this) { if (isResumed && sub == S.desk_refresh) render() } }
+    private val changes = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { notifyDevice() }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        section = state?.getInt("section", DEVICE) ?: DEVICE
+        sub = state?.getInt("sub", 0) ?: 0
+        val wide = resources.configuration.screenWidthDp >= 600
+        val root = LinearLayout(this).apply { orientation = if (wide) 0 else 1 }
+        nav = if (wide) NavigationRailView(this) else BottomNavigationView(this)
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(if (wide) 36 else 20), dp(20), dp(if (wide) 36 else 20), dp(24))
+        }
+        scroll.addView(page)
+        if (wide) root.addView(nav, LinearLayout.LayoutParams(-2, -1))
+        root.addView(scroll, if (wide) LinearLayout.LayoutParams(0,-1,1f) else LinearLayout.LayoutParams(-1,0,1f))
+        if (!wide) root.addView(nav, LinearLayout.LayoutParams(-1,-2))
+        listOf(Triple(DEVICE,S.desk_device,R.drawable.cv10_nav_glasses),
+            Triple(APPS,S.desk_apps,R.drawable.cv10_nav_apps),
+            Triple(SETTINGS,S.desk_settings,R.drawable.cv10_nav_settings)).forEach { (id,label,icon) ->
+            nav.menu.add(0,id,id,label).setIcon(icon)
+        }
+        nav.selectedItemId = section
+        nav.setOnItemSelectedListener {
+            section = it.itemId; sub = 0; render(); scroll.scrollTo(0,0); true
+        }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val edges = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(edges.left,edges.top,edges.right,edges.bottom)
+            androidx.core.view.WindowInsetsCompat.CONSUMED
+        }
+        val light = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK != android.content.res.Configuration.UI_MODE_NIGHT_YES
+        androidx.core.view.WindowCompat.getInsetsController(window,root).apply {
+            isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light
+        }
+        window.statusBarColor = getColor(R.color.cv10_ui_surface)
+        window.navigationBarColor = getColor(R.color.cv10_ui_surface)
+        setContentView(root)
+        render()
+    }
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out); out.putInt("section", section); out.putInt("sub",sub)
+    }
+    override fun onResume() {
+        super.onResume(); isResumed = true
+        dm.registerDisplayListener(this, ui)
+        val filter = IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED).apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED); addAction(packageName + ".CV10_USB")
+        }
+        androidx.core.content.ContextCompat.registerReceiver(this, changes, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        Cv10RefreshLease.recoverFromHome(this)
+        queryBroker(); render()
+    }
+    override fun onPause() {
+        directLaunch.onPause(); isResumed = false; unregisterReceiver(changes); dm.unregisterDisplayListener(this)
+        ui.removeCallbacks(refreshDevice); super.onPause()
+    }
+    override fun onStop() { directLaunch.cancel(); super.onStop() }
+    override fun onDestroy() { ui.removeCallbacksAndMessages(null); refreshUi.close(); appWorker.shutdownNow(); worker.shutdownNow(); super.onDestroy() }
+    override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (focus && isResumed) { directLaunch.onWindowFocused(); notifyDevice() } }
+    private fun notifyDevice() { ui.removeCallbacks(refreshDevice); ui.postDelayed(refreshDevice,160) }
+    override fun onDisplayAdded(id: Int) = notifyDevice()
+    override fun onDisplayRemoved(id: Int) = notifyDevice()
+    override fun onDisplayChanged(id: Int) = notifyDevice()
+    private fun queryBroker() {
+        if (querying) { queryAgain = true; return }
+        querying = true; brokerSlow = false; ui.postDelayed(brokerDeadline, 2000)
+        worker.execute {
+            val result = Cv10RuntimeBroker.activePackage(applicationContext)
+            runOnUiThread {
+                ui.removeCallbacks(brokerDeadline); brokerSlow = false; querying = false
+                if (!isDestroyed) {
+                    active = result; checked = true; notifyDevice()
+                    if (queryAgain && isResumed) { queryAgain = false; queryBroker() }
+                }
+            }
+        }
+    }
+    private fun dp(n: Int) = (resources.displayMetrics.density * n + .5f).toInt()
+    private fun heading(label: Int) {
+        page.addView(TextView(this).apply {
+            text = getString(label); textSize = 30f; setTypeface(typeface,1)
+            setPadding(0,dp(8),0,dp(16)); androidx.core.view.ViewCompat.setAccessibilityHeading(this,true)
+        })
+    }
+    private fun line(text: String, target: LinearLayout = page) {
+        target.addView(TextView(this).apply { this.text = text; textSize = 16f; setPadding(0,dp(5),0,dp(5)) })
+    }
+    private fun button(label: String, target: LinearLayout = page, primary: Boolean = false, action: () -> Unit) {
+        val b = MaterialButton(this,null,if (primary) com.google.android.material.R.attr.materialButtonStyle
+            else com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = label; isAllCaps = false; minHeight = dp(48); gravity = Gravity.CENTER; setOnClickListener { action() }
+        }
+        target.addView(b,LinearLayout.LayoutParams(-1,-2))
+    }
+    private fun row(label: Int, target: LinearLayout = page, action: () -> Unit) {
+        target.addView(MaterialButton(this,null,androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = getString(label); textSize = 16f; isAllCaps = false
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START; minHeight = dp(52)
+            setTextColor(getColor(R.color.cv10_ui_ink)); setPadding(dp(16),dp(4),dp(12),dp(4))
+            setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(-1,-2))
+    }
+    private lateinit var deviceCards: LinearLayout
+    private fun card(title: Int, description: String, label: Int, action: () -> Unit) {
+        val content = LinearLayout(this).apply { orientation = 1; setPadding(dp(20),dp(16),dp(20),dp(12)) }
+        content.addView(ImageView(this).apply {
+            setImageResource(R.drawable.cv10_nav_glasses); setColorFilter(getColor(R.color.cv10_ui_primary))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        },LinearLayout.LayoutParams(dp(60),dp(56)))
+        content.addView(TextView(this).apply { setTextColor(getColor(R.color.cv10_ui_ink)); setText(title); textSize=22f; setTypeface(typeface,1) })
+        line(description,content); button(getString(label),content,true,action)
+        deviceCards.addView(MaterialCardView(this).apply {
+            radius=dp(20).toFloat(); cardElevation=0f; strokeWidth=0
+            setCardBackgroundColor(getColor(R.color.cv10_ui_tint)); addView(content)
+        },deviceColumn())
+    }
+    internal fun message(text: String) { MaterialAlertDialogBuilder(this).setMessage(text).setPositiveButton(android.R.string.ok,null).show() }
+    internal fun link(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) } catch (_: ActivityNotFoundException) { message(getString(S.desk_browser)) }
+    }
+    private fun installed(pkg: String) = try { packageManager.getApplicationInfo(pkg,0); true } catch (_: android.content.pm.PackageManager.NameNotFoundException) { false }
+    private fun deviceColumn() = if (resources.configuration.screenWidthDp >= 720)
+        LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-1,-2)
+    private fun device() {
+        val glass = Cv10UsbAccess.find(usb)
+        val panel = MonadoView.findCv10(this)
+        val allowed = glass != null && usb.hasPermission(glass)
+        val state = listOf(checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,panel?.mode?.modeId).joinToString("|")
+        if (state == displayedStatus && page.childCount > 0) return
+        displayedStatus = state
+        page.removeAllViews(); heading(S.desk_device)
+        deviceCards = LinearLayout(this).apply { orientation = if (resources.configuration.screenWidthDp >= 720) 0 else 1 }
+        page.addView(deviceCards)
+        when {
+            !checked && brokerSlow -> card(S.desk_guide,getString(S.desk_slow),S.desk_select) {
+                if (!Cv10RuntimeBroker.open(this)) link("https://play.google.com/store/apps/details?id="+BROKER)
+            }
+            !checked -> card(S.desk_guide,getString(S.desk_check),S.desk_retry,::queryBroker)
+            active != packageName && !installed(BROKER) && !installed("org.khronos.openxr.system_runtime_broker") -> card(S.desk_guide,getString(S.desk_brokerhelp),S.desk_install) {
+                MaterialAlertDialogBuilder(this).setTitle(S.desk_install).setMessage(S.desk_brokerhelp)
+                    .setPositiveButton("Google Play") { _,_ -> link("https://play.google.com/store/apps/details?id="+BROKER) }
+                    .setNeutralButton(S.desk_nostore) { _,_ -> link("https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.5/Khronos-OpenXR-Runtime-Broker-1.0.0.apk") }.show()
+            }
+            active != packageName -> card(S.desk_guide,getString(S.desk_selecthelp,packageName),S.desk_select) {
+                if (!Cv10RuntimeBroker.open(this)) link("https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.5/Khronos-OpenXR-Runtime-Broker-1.0.0.apk")
+            }
+            glass == null -> card(S.desk_connect,getString(S.desk_cablehelp),S.desk_howto) { message(getString(S.desk_cablehelp)+"\n\n"+getString(S.desk_displayhelp)) }
+            !allowed -> card(S.desk_usb,getString(S.desk_usbhelp),S.desk_usb) { Cv10UsbAccess.request(this,usb,glass) }
+            panel == null -> card(S.desk_external,getString(S.desk_displayhelp),S.desk_system) { displaySettings() }
+            else -> card(S.desk_ready,getString(S.desk_readyhelp),S.desk_open) { nav.selectedItemId=APPS }
+        }
+        val readings = LinearLayout(this).apply {
+            orientation = 1; setPadding(dp(16),dp(16),dp(12),dp(12))
+        }
+        deviceCards.addView(readings,deviceColumn())
+        readings.addView(TextView(this).apply { setText(S.desk_connection); textSize=20f; setTypeface(typeface,1) })
+        line("USB · "+getString(if (allowed) S.desk_granted else if (glass != null) S.desk_denied else S.desk_absent),readings)
+        line(getString(S.desk_panel)+" · "+(panel?.let { it.mode.let { m -> "${m.physicalWidth} × ${m.physicalHeight} · ${m.refreshRate.toInt()} Hz" } } ?: getString(S.desk_absent)),readings)
+        line(getString(S.desk_runtime)+" · "+(if (!checked) getString(S.desk_check) else if (active==packageName) getString(R.string.app_name) else active ?: getString(S.desk_none)),readings)
+    }
+    internal fun displaySettings() {
+        try { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+        catch (_: ActivityNotFoundException) { message(getString(S.desk_displayhelp)) }
+    }
+    private fun child(id: Int) { sub=id; render() }
+    private fun open(type: Class<*>) { startActivity(Intent(this,type)) }
+    private fun action(id: Int) {
+        val menu = PopupMenu(this,page).menu
+        actions.onCreateOptionsMenu(menuInflater,menu)
+        menu.findItem(id)?.let { actions.onOptionsItemSelected(this,it) }
+    }
+    private fun render() {
+        if (section == DEVICE) { device(); return }
+        displayedStatus = ""
+        page.removeAllViews()
+        if (sub != 0) row(if (sub == S.desk_refresh) S.desk_back_display else S.desk_back_settings) { backToGroup() }
+        heading(if (sub != 0) sub else if (section==APPS) S.desk_apps else S.desk_settings)
+        if (section == APPS) {
+            val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            page.addView(container)
+            val generation = ++appsGeneration
+            line(getString(S.desk_check), container)
+            appWorker.execute {
+                val apps = Cv10AppCatalog.load(applicationContext).filter { it.isXr }
+                runOnUiThread {
+                    if (isDestroyed || section != APPS || generation != appsGeneration) return@runOnUiThread
+                    container.removeAllViews()
+                    if (apps.isEmpty()) line(getString(S.desk_empty_xr),container)
+                    apps.forEach { app -> button(app.label, container) { directLaunch.select(app) { Cv10AppCatalog.launch(this, app) } } }
+                }
+            }
+            row(S.desk_applist) { open(Cv10LauncherActivity::class.java) }
+            row(S.cv10_open_spatial_launcher) { open(Cv10SpatialLauncherActivity::class.java) }
+            line(getString(S.desk_samplehelp))
+            row(S.desk_sample) { link("https://github.com/KhronosGroup/OpenXR-SDK-Source/releases/download/release-1.1.65/hello_xr-OpenGLES-release-1.1.65.apk") }
+            return
+        }
+        when (sub) {
+            0 -> listOf(S.desk_display,S.desk_input,S.desk_extensions,S.desk_diagnostics,S.desk_about).forEach { id -> row(id) { child(id) } }
+            S.desk_display -> {
+                row(S.desk_refresh) { child(S.desk_refresh) }
+                row(S.cv10_ipd_title) { action(R.id.cv10_ipd) }
+                row(S.cv10_render_title) { action(R.id.cv10_render_quality) }
+            }
+            S.desk_refresh -> refreshUi.content({ line(it) }, { label,click -> button(label,action=click) })
+            S.desk_input -> {
+                row(S.desk_manage) { showPhoneRoles() }
+                row(org.freedesktop.monado.ipc.R.string.cv10_pad_layout_title) { action(R.id.cv10_phone_pad_layout) }
+                row(S.cv10_controller_title) { action(R.id.cv10_controller) }
+                row(S.cv10_map_title) { action(R.id.cv10_cf20_mapping) }
+                row(S.desk_model) { modelPicker.launch(arrayOf("*/*")) }
+                row(S.desk_allowoverlay) { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+packageName))) }
+                row(S.desk_xbridge) { Cv10PcPairing.show(this) }
+            }
+            S.desk_extensions -> {
+                if (packageManager.getActivityInfo(ComponentName(this,Cv10PocketXrPreviewActivity::class.java),android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS).enabled) {
+                    row(S.cv10_pocket_preview_title) { action(R.id.cv10_pocket_preview) }
+                    row(org.freedesktop.monado.auxiliary.R.string.cv10_external_compatibility_title) { action(R.id.cv10_external_compatibility) }
+                }
+                button("Huawei 6DoF Kit") { open(Cv10KitActivity::class.java) }
+                row(S.qr) { action(R.id.qrscan) }
+            }
+            S.desk_diagnostics -> {
+                button("DisplayPort") { Cv10DisplayPortDiagnostics.showStatus(this) }
+                row(S.desk_power) { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+packageName))) }
+            }
+            S.desk_about -> {
+                line(getString(S.desk_current)+" · "+BuildConfig.VERSION_NAME)
+                row(S.desk_update) { Cv10Updates.check(this) }
+                row(S.desk_details) { open(AboutActivity::class.java) }
+                row(S.desk_licenses) { link("https://github.com/RayforLoy/Monado_CV10") }
+            }
+        }
+    }
+    private fun backToGroup() { child(if (sub == S.desk_refresh) S.desk_display else 0) }
+    override fun onBackPressed() {
+        when { sub!=0 -> backToGroup(); section!=DEVICE -> nav.selectedItemId=DEVICE; else -> super.onBackPressed() }
+    }
+    private companion object {
+        const val DEVICE=1; const val APPS=2; const val SETTINGS=3
+        const val BROKER="org.khronos.openxr.runtime_broker"
+    }
+}

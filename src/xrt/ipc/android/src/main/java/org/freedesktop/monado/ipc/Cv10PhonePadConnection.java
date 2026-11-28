@@ -20,12 +20,17 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     private final BooleanSupplier foreground;
     private final Cv10PhonePadOverlay overlay;
     private boolean closed, visible, suspended;
-    private int portraitRotation;
+    private int portraitRotation, gameMode;
+    private final boolean alvr;
+    private final Cv10GamepadOutput output;
 
     Cv10PhonePadConnection(Context context, IBinder life, Cv10PhonePadHost host,
                             BooleanSupplier foreground) throws RemoteException {
         this.life = life;
         this.context = context;
+        this.output = new Cv10GamepadOutput(context, this);
+        String[] packages = context.getPackageManager().getPackagesForUid(uid);
+        this.alvr = packages != null && java.util.Arrays.asList(packages).contains("alvr.client.stable");
         this.host = host;
         this.foreground = foreground;
         this.overlay = new Cv10PhonePadOverlay(context, host, this, this::hidePad,
@@ -42,16 +47,17 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     @Override public synchronized int activateForWindow(int rotation, boolean preferOverlay) {
         if (!allowed() || !foreground.getAsBoolean()) return INACTIVE;
         if (!suspended && !host.activate(this, rotation)) return INACTIVE;
+        if (!visible && !suspended && gameMode != 0) output.submit(gameMode, alvr, new int[7]);
         visible = true;
         portraitRotation = rotation;
         if (preferOverlay && overlay.show()) return OVERLAY;
         return DECOR;
     }
     @Override public synchronized void buttons(int buttons) {
-        if (allowed() && visible) host.buttons(this, buttons & Cv10ControllerActions.WIRE_MASK);
+        if (allowed() && visible && !suspended && gameMode == 0) host.buttons(this, buttons & Cv10ControllerActions.WIRE_MASK);
     }
     @Override public synchronized void touch(boolean active, float x, float y) {
-        if (allowed() && visible && Float.isFinite(x) && Float.isFinite(y)) {
+        if (allowed() && visible && !suspended && gameMode == 0 && Float.isFinite(x) && Float.isFinite(y)) {
             host.touch(this, active, Math.max(-1f, Math.min(x, 1f)), Math.max(-1f, Math.min(y, 1f)));
         }
     }
@@ -67,6 +73,24 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
         if (!closed && visible && !suspended && foreground.getAsBoolean()) {
             MonadoView.captureCv10Screenshot(context);
         }
+    }
+
+    synchronized boolean hasPairedPc() { return Cv10GamepadOutput.paired(context); }
+    synchronized int currentMode() { return gameMode; }
+    @Override public synchronized boolean pairedPc() { return allowed() && hasPairedPc(); }
+    @Override public synchronized int gamepadMode() { return allowed() ? gameMode : 0; }
+    @Override public synchronized void gamepad(int mode, int[] report) {
+        if (allowed()) updateGamepad(mode, report);
+    }
+    synchronized void updateGamepad(int mode, int[] report) {
+        if (closed || !visible || suspended || !foreground.getAsBoolean() || mode < 0 || mode > 2 ||
+                report == null || report.length != 7 || (mode == 2 && !hasPairedPc())) return;
+        if (gameMode != mode) {
+            output.release();
+            host.buttons(this,0); host.touch(this,false,0,0);
+        }
+        gameMode = mode;
+        if (mode != 0) output.submit(mode, alvr, report);
     }
 
     @Override public synchronized int[] getLayout() {
@@ -88,9 +112,10 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     private synchronized boolean setPadSuspended(boolean value) {
         if (closed || !visible || !foreground.getAsBoolean()) return false;
         if (suspended == value) return true;
-        if (value) host.release(this);
+        if (value) { output.release(); host.release(this); }
         else if (!host.activate(this, portraitRotation)) return false;
         suspended = value;
+        if (!value && gameMode != 0) output.submit(gameMode, alvr, new int[7]);
         return true;
     }
 
@@ -108,6 +133,7 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     }
 
     private synchronized void hidePad() {
+        output.release();
         visible = false;
         overlay.hide();
         host.release(this);

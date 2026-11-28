@@ -13,11 +13,12 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
-/** Only the Fold7 owner's minimum refresh rate can be changed by this service. */
+/** Changes only the Android owner user's minimum refresh rate. */
 @Keep
 public final class Cv10RefreshUserService extends ICv10Refresh.Stub {
     private static final String RATE = "min_refresh_rate";
     private static final String TARGET = "120.0";
+    private String ownedRate = TARGET;
     private IBinder owner;
     private String original;
     private final IBinder.DeathRecipient died = this::finish;
@@ -60,18 +61,33 @@ public final class Cv10RefreshUserService extends ICv10Refresh.Stub {
     }
 
     @Override public synchronized boolean acquire(String before, IBinder token) throws RemoteException {
-        if (token == null || owner != null || !valid(before) || TARGET.equals(before)
+        return acquireRate(before, token, TARGET);
+    }
+
+    private boolean validRate(String hz) {
+        return hz != null && valid(hz) && Double.parseDouble(hz) > 60 && Double.parseDouble(hz) <= 1000;
+    }
+
+    @Override public synchronized boolean acquireRate(String before, IBinder token, String hz) throws RemoteException {
+        if (!validRate(hz)) return false;
+        if (token == null || owner != null || !valid(before) || hz.equals(before)
                 || !Objects.equals(before, read())) return false;
         token.linkToDeath(died, 0);
         owner = token;
         original = before;
-        settings("put", TARGET);
-        return TARGET.equals(read());
+        ownedRate = hz;
+        settings("put", hz);
+        return hz.equals(read());
     }
 
     @Override public synchronized boolean restore(String journal) {
+        return restoreRate(journal, TARGET);
+    }
+
+    @Override public synchronized boolean restoreRate(String journal, String hz) {
+        if (!validRate(hz) || (owner != null && !ownedRate.equals(hz))) return false;
         if (!valid(journal) || (owner != null && !Objects.equals(journal, original))) return false;
-        if (TARGET.equals(read())) {
+        if (hz.equals(read())) {
             settings(journal == null ? "delete" : "put", journal);
             if (!Objects.equals(journal, read())) return false;
         }
@@ -80,9 +96,14 @@ public final class Cv10RefreshUserService extends ICv10Refresh.Stub {
     }
 
     @Override public synchronized boolean setPersistent(String expectedOriginal) {
+        return persistRate(expectedOriginal, TARGET);
+    }
+
+    @Override public synchronized boolean persistRate(String expectedOriginal, String hz) {
+        if (!validRate(hz)) return false;
         if (owner != null || !valid(expectedOriginal) || !Objects.equals(expectedOriginal, read())) return false;
-        settings("put", TARGET);
-        return TARGET.equals(read());
+        settings("put", hz);
+        return hz.equals(read());
     }
 
     @Override public synchronized void relinquish() {
@@ -93,7 +114,7 @@ public final class Cv10RefreshUserService extends ICv10Refresh.Stub {
 
     private synchronized void finish() {
         try {
-            if (owner != null) restore(original);
+            if (owner != null) restoreRate(original, ownedRate);
         } catch (RuntimeException e) {
             Log.w("Cv10RefreshLease", "UserService exit; runtime journal retained", e);
         }

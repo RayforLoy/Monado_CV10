@@ -25,8 +25,14 @@ final class Cv10PhonePadView extends FrameLayout {
         void screenshot();
         void volume(float fraction);
         void suspend(boolean suspended);
+        default void gamepad(int mode, int[] state) {}
+        default boolean paired() { return false; }
     }
 
+    private final Cv10XboxFace xbox;
+    private final android.widget.LinearLayout sheet;
+    private int mode;
+    private boolean menuOpen;
     private final Context resources;
     private final Input input;
     private boolean padGestureHeld, padButtonHeld, suspended;
@@ -112,27 +118,95 @@ final class Cv10PhonePadView extends FrameLayout {
         controls[CENTER] = new View(context);
         controls[HIDE] = new View(context);
         controls[VOLUME] = new Cv10PhonePadDock(context, label(R.string.cv10_pad_volume_gestures),
-                label(R.string.cv10_pad_close_swipe), input);
+                label(R.string.pad_hold), input, this::showMenu);
         for (int control : OPTIONAL) {
             controls[control] = action(Cv10PhonePadLayout.label(control), Cv10PhonePadLayout.action(control));
         }
         controls[SCREENSHOT].setOnClickListener(v -> input.screenshot());
         face = new Face(context, layout, title, hint, controls);
         addView(face);
+        xbox = new Cv10XboxFace(context, resources, state -> {
+            if (mode != 0 && !menuOpen && !suspended) input.gamepad(mode, state);
+        }, this::showMenu);
+        addView(xbox);
+        sheet = new android.widget.LinearLayout(context);
+        sheet.setOrientation(android.widget.LinearLayout.VERTICAL);
+        sheet.setGravity(Gravity.CENTER);
+        sheet.setPadding(dp(16),dp(8),dp(16),dp(8));
+        sheet.setBackgroundColor(Cv10PhonePadSkin.BACKGROUND);
+        addView(sheet);
+        xbox.setVisibility(GONE); sheet.setVisibility(GONE);
+    }
+
+    private Button menuButton(int label, Runnable action) {
+        Button b = new Button(getContext());
+        b.setText(label(label)); b.setAllCaps(false);
+        Cv10PhonePadSkin.style(b);
+        b.setOnClickListener(v -> action.run());
+        sheet.addView(b, new android.widget.LinearLayout.LayoutParams(-1,-2));
+        return b;
+    }
+
+    private void cancelControls() {
+        MotionEvent cancel = MotionEvent.obtain(0,0,MotionEvent.ACTION_CANCEL,0,0,0);
+        if (mode == 0) face.dispatchTouchEvent(cancel);
+        else { xbox.dispatchTouchEvent(cancel); xbox.neutral(); }
+        cancel.recycle();
+    }
+
+    private void showMenu() {
+        if (suspended || menuOpen) return;
+        cancelControls();
+        menuOpen = true;
+        sheet.removeAllViews();
+        if (mode != 0) menuButton(R.string.pad_vr, () -> selectMode(0));
+        if (mode != 1) menuButton(R.string.pad_xbox, () -> selectMode(1));
+        if (input.paired() && mode != 2) menuButton(R.string.pad_pc, () -> selectMode(2));
+        menuButton(R.string.pad_close, () -> input.suspend(true));
+        menuButton(R.string.pad_resume, () -> selectMode(mode));
+        updateFace();
+    }
+
+    private void selectMode(int selected) {
+        mode = selected;
+        input.gamepad(mode,new int[7]);
+        menuOpen = false;
+        updateFace();
+    }
+
+    void restoreMode(int selected) {
+        mode = selected;
+        updateFace();
     }
 
     void setSuspended(boolean value) {
         if (suspended == value) return;
+        if (value) cancelControls();
         suspended = value;
+        menuOpen = false;
         padGestureHeld = padButtonHeld = false;
-        face.setVisibility(value ? INVISIBLE : VISIBLE);
-        if (!value) ((Cv10PhonePadDock) face.controls[VOLUME]).refreshVolume();
-        setBackgroundColor(value ? android.graphics.Color.BLACK : Cv10PhonePadSkin.BACKGROUND);
-        setContentDescription(value ? label(R.string.cv10_pad_reopen) : null);
+        sheet.removeAllViews();
+        if (value) {
+            TextView hint = new TextView(getContext());
+            hint.setText(label(R.string.pad_sleep) + "\n" + label(R.string.pad_wake));
+            hint.setTextColor(Cv10PhonePadSkin.TEXT);
+            hint.setTextSize(20); hint.setGravity(Gravity.CENTER);
+            sheet.addView(hint);
+            sheet.setContentDescription(label(R.string.pad_wake));
+            sheet.setOnTouchListener((v,event) -> reopen.onTouchEvent(event));
+            sheet.setOnClickListener(v -> { if (v.isAccessibilityFocused() || !v.isInTouchMode()) input.suspend(false); });
+        } else {
+            sheet.setContentDescription(null); sheet.setOnTouchListener(null); sheet.setOnClickListener(null);
+            ((Cv10PhonePadDock) face.controls[VOLUME]).refreshVolume();
+        }
+        updateFace();
     }
 
-    @Override public boolean onTouchEvent(MotionEvent event) {
-        return suspended ? reopen.onTouchEvent(event) : super.onTouchEvent(event);
+    private void updateFace() {
+        face.setVisibility(!menuOpen && !suspended && mode==0 ? VISIBLE : GONE);
+        xbox.setVisibility(!menuOpen && !suspended && mode!=0 ? VISIBLE : GONE);
+        sheet.setVisibility(menuOpen || suspended ? VISIBLE : GONE);
+        requestLayout();
     }
 
     void refreshLayout() {
@@ -155,9 +229,15 @@ final class Cv10PhonePadView extends FrameLayout {
         int w=MeasureSpec.getSize(wm), h=MeasureSpec.getSize(hm);
         setMeasuredDimension(w,h);
         face.measure(exact(Math.min(w, h)), exact(Math.max(w, h)));
+        xbox.measure(exact(Math.max(w,h)), exact(Math.min(w,h)));
+        sheet.measure(exact(w),exact(h));
     }
     @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom) {
         int w=right-left,h=bottom-top;
+        sheet.layout(0,0,w,h);
+        xbox.layout(0,0,Math.max(w,h),Math.min(w,h));
+        xbox.setPivotX(0); xbox.setPivotY(0);
+        xbox.setRotation(w<h ? 90 : 0); xbox.setTranslationX(w<h ? w : 0);
         face.layout(0,0,Math.min(w,h),Math.max(w,h));
         face.setPivotX(0); face.setPivotY(0);
         int rotation = getDisplay() == null ? 0 : getDisplay().getRotation();
@@ -193,7 +273,7 @@ final class Cv10PhonePadView extends FrameLayout {
 
         void updateVisibility() {
             for (int i = 0; i < controls.length; i++) {
-                controls[i].setVisibility(layout.enabled(i) ? VISIBLE : GONE);
+                controls[i].setVisibility(i == VOLUME || layout.enabled(i) ? VISIBLE : GONE);
             }
         }
 
@@ -233,7 +313,7 @@ final class Cv10PhonePadView extends FrameLayout {
             }
             for (int i = 0; i < controls.length; i++) {
                 Rect rect = bounds[i];
-                if (!layout.enabled(i)) rect.setEmpty();
+                if (i != VOLUME && !layout.enabled(i)) rect.setEmpty();
                 else layout.applyPlacement(i, area, minimumControlSize(i), rect);
                 controls[i].measure(exact(rect.width()), exact(rect.height()));
             }

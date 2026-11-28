@@ -4,6 +4,12 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
+**v0.1.4-rc.5** 提供新的「设备」「应用」「设置」首页。下载 arm64-v8a 预览 APK 后，从「设备」按提示安装 Khronos OpenXR Runtime Broker、选择与当前安装相符的运行时、授权 USB，再从「应用」启动本机 XR 应用。离线安装 Broker 可使用同一发布页的 Khronos 签名 APK。在「设置 → 关于」可手动检查本渠道与手机 ABI 兼容的更新，查看版本说明。[rc.5 安装包、Windows 工具与摘要](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.5)
+
+手机手柄的音量栏旁有长按菜单键，可切换 VR / Xbox 布局或关闭手柄。关闭时屏幕中央会显示双击恢复提示。Xbox 布局向本机 OpenXR 应用提供游戏手柄；ALVR 可使用 Touch 动作。Windows 游戏需要原生 XInput 时，从发布页下载 Windows 接收端，在「设置 → 手柄与输入」配对后从长按菜单切换。[Windows 配对说明](tools/cv10-gamepad/README.md)
+
+手机刷新率位于「设置 → 显示与画质 → 刷新率」。默认跟随系统。列表按手机当前分辨率提供候选档位，单独显示眼镜的面板频率。除已验证的 Fold7 120 Hz 路径外，先通过八秒试用并核对原设置恢复，再开放会话提频和持续保持。高级提频需要 Shizuku 13 或更高版本。此版通过静态构建与主机侧校验，镜片呈现、手机实际刷新率、触感和串流输入仍待本版实机复测。
+
 **v0.1.4-rc.4** 在第三方 OpenXR 会话中自动显示竖屏手机手柄。中央点阵触摸板可滑动，轻点后抬手确认，滑动和长时间按住都只传递触点。手柄显示时手机窗口亮度为 10%，隐藏后恢复应用自己的亮度。CF20 和手机可以分别占用左右手，也可以在启动器交换。CF20 支持华为按键、触控板、手柄电量和旋转角速度，头显可向应用发送佩戴事件。Fold7 版 APK 为 arm64-v8a，沿用 `org.cv10.monado.out_of_process.launcher_preview` 和此前的签名，可覆盖 rc.3。[下载与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.4) · [Fold7 实测与应用接入](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-company-handoff/docs/fold7-dual-controller.md)
 
 **整合预发布 v0.1.4-rc.1** 把 OpenXR 运行时、离线 2D/3D 启动器、Pocket XR 外显、CF20 手柄和实验性 6DoF 套件放进同一个 ARM 安装包。它在手机和 Broker 中显示为 **Monado CV10 Preview**，包名为 `org.cv10.monado.out_of_process.launcher_preview`。此包可与稳定版并存，覆盖旧预览版时须匹配签名。[整合预发布和 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.1) · [Fold7 整合包实测](history/fold7-unified-runtime.md)
@@ -29,14 +35,12 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 1. 普通 C-C 线可直连 CV10。使用原厂手机线时先接好 CV10 和外接 5 V，再接入已解锁的 Fold7。等镜片出现手机桌面。
 2. 在 Fold7 打开 **Monado CV10**，再回到手机桌面。遇到三星后台管理拦截服务绑定时，先打开运行时可恢复启动。
-3. 从手机桌面启动 `hello_xr` 或已适配的 OpenXR 应用。系统询问是否允许 **Monado CV10** 访问 **HUAWEI GLASS HID** 时，点 **确定**。需要主动请求时，可用 Monado 菜单中的 **CV10 USB access**。
+3. 从手机桌面启动 `hello_xr` 或已适配的 OpenXR 应用。系统询问是否允许 **Monado CV10** 访问 **HUAWEI GLASS HID** 时，点 **确定**。需要主动请求时，在 Monado「设备」选择「允许访问眼镜」。
 4. 佩戴眼镜。`hello_xr` 正常运行时左右镜片各有一个蓝色方块，测试结束后按返回键退出。
 
 如果点开样例后停在启动画面，先打开 Broker 确认 **Monado CV10** 仍已勾选，返回后再试第 2、3 步。Loader 查不到活动运行时，或三星的 `MARs` 后台管理拒绝 `bindService` 时，都可能出现 `XR_ERROR_RUNTIME_UNAVAILABLE`。
 
-需要让 Fold7 主屏独立跑 120 Hz 时，在启动 OpenXR 应用前启动 Shizuku，确认已授权 Monado CV10，然后在 Monado 菜单选择 **开启独立 120 Hz**。
-
-如需关闭 Wi-Fi 和 Shizuku 后继续使用，在同一菜单选择 **离线保持 120 Hz**。菜单变为 **已保持 120 Hz · 恢复原刷新率** 后可以停止 Shizuku，拔插眼镜或重启手机仍会保留系统最低值。这项设置也影响日常亮屏并可能增加耗电。离线开关会关闭按会话自动提频。结束使用时启动已授权的 Shizuku，回到菜单选择恢复；若先点了恢复，菜单会显示 **等待恢复原刷新率 · 需要 Shizuku**，启动 Shizuku 后再打开 Monado 即可继续。原来没有设最低值的手机会恢复为自适应，用户在其他地方更改的刷新率会保留。
+会话提频随 XR 会话及眼镜连接生效。持续保持也会影响日常亮屏并增加耗电。结束时启动已授权的 Shizuku，在刷新率页面选择「恢复系统设置」。如果先点了恢复，重新启动 Shizuku 并打开 Monado 即可继续。
 
 ## 离线应用启动器
 

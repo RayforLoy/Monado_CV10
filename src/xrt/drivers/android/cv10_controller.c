@@ -27,7 +27,7 @@
 // Phone samples: 0..3 calibrated ray, 8..11 physical grip, 14 center epoch, 15 touch, 16/17 XY, 18 pad click.
 // 15..19: raw battery, button mask, trackpad X/Y, role mode; physical CF20 only.
 // 20: mapped actions, 21: other-hand actions, 22: CF20 stick curve or phone secondary hand enabled.
-#define CV10_CONTROLLER_REPORT_FLOATS 23
+#define CV10_CONTROLLER_REPORT_FLOATS 32
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
 
 enum cv10_controller_input
@@ -197,9 +197,8 @@ update_cf20_inputs(struct cv10_controller *d, const float *values, int64_t ns)
 }
 
 static void
-set_scalar_button(struct xrt_input *input, bool pressed, int64_t ns)
+set_scalar_input(struct xrt_input *input, float value, int64_t ns)
 {
-	const float value = pressed ? 1.0f : 0.0f;
 	if (!input->active || input->value.vec1.x != value) input->timestamp = ns;
 	input->active = true;
 	input->value.vec1.x = value;
@@ -210,11 +209,15 @@ update_touch_profile(struct cv10_controller *d, const float *values, int64_t ns)
 {
 	unsigned buttons = d->buttons_only ? (unsigned)values[21] : (unsigned)values[20];
 	if (!d->phone) buttons |= (unsigned)values[21];
-	const bool trigger = (buttons & CV10_ACTION_TRIGGER) != 0;
+	bool xbox = values[23] != 0;
+    bool right = !d->buttons_only && d->right;
+    if (xbox) buttons |= (unsigned)values[right ? 31 : 30];
+    float analog = xbox ? values[right ? 29 : 28] : 0;
+    const bool trigger = (buttons & CV10_ACTION_TRIGGER) != 0 || analog > 0;
 	struct xrt_input *samples = d->samples;
 	cv10_set_button(&samples[TOUCH_TRIGGER_CONTACT], trigger, ns);
-	set_scalar_button(&samples[TOUCH_TRIGGER_VALUE], trigger, ns);
-	cv10_set_button(&samples[TOUCH_MENU], (buttons & (CV10_ACTION_MENU | CV10_ACTION_HOME)) != 0, ns);
+	set_scalar_input(&samples[TOUCH_TRIGGER_VALUE], (buttons & CV10_ACTION_TRIGGER) ? 1.0f : analog, ns);
+    cv10_set_button(&samples[TOUCH_MENU], (buttons & (CV10_ACTION_MENU | CV10_ACTION_HOME)) != 0, ns);
 	cv10_set_button(&samples[TOUCH_SYSTEM], (buttons & CV10_ACTION_HOME) != 0, ns);
 	cv10_set_button(&samples[TOUCH_A], (buttons & CV10_ACTION_A) != 0, ns);
 	cv10_set_button(&samples[TOUCH_B], (buttons & CV10_ACTION_B) != 0, ns);
@@ -224,9 +227,13 @@ update_touch_profile(struct cv10_controller *d, const float *values, int64_t ns)
 	samples[TOUCH_B_CONTACT] = samples[TOUCH_B];
 	samples[TOUCH_X_CONTACT] = samples[TOUCH_X];
 	samples[TOUCH_Y_CONTACT] = samples[TOUCH_Y];
-	set_scalar_button(&samples[TOUCH_GRIP], (buttons & CV10_ACTION_GRIP) != 0, ns);
+	set_scalar_input(&samples[TOUCH_GRIP], (buttons & CV10_ACTION_GRIP) != 0, ns);
 	struct xrt_vec2 axes = samples[CV10_PAD_XY].value.vec2;
-	const bool contact = !d->buttons_only && samples[CV10_PAD_TOUCH].value.boolean;
+	bool contact = !d->buttons_only && samples[CV10_PAD_TOUCH].value.boolean;
+    if (xbox && !contact) {
+        axes = (struct xrt_vec2){values[right ? 26 : 24], values[right ? 27 : 25]};
+        contact = axes.x != 0 || axes.y != 0;
+    }
 	if (!d->phone && contact) {
 		const float radius = hypotf(axes.x, axes.y);
 		if (radius > 0.0f) {

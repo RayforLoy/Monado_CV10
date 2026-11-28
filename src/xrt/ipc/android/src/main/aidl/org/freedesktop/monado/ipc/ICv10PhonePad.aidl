@@ -23,4 +23,7 @@ interface ICv10PhonePad {
     boolean setSuspended(boolean suspended);
     boolean isSuspended();
     void screenshot();
+    void gamepad(int mode, in int[] state);
+    int gamepadMode();
+    boolean pairedPc();
 }

@@ -19,6 +19,4 @@
     <string name="cv10_pad_volume_up">音量 +</string>
     <string name="cv10_pad_volume_down">音量 −</string>
     <string name="cv10_pad_volume_access">启用按键映射</string>
-    <string name="cv10_pad_close_swipe">← 关闭</string>
-    <string name="cv10_pad_reopen">双击屏幕中央开启手机手柄</string>
 </resources>

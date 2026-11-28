@@ -34,7 +34,13 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private static final String MANUAL_ORIGINAL = "manual_original";
     private static final String ORIGINAL = "original_value";
     private static final String RATE = "min_refresh_rate";
-    private static final String TARGET = "120.0";
+    public static final String RATE_CHOICE = "rate_choice", VERIFIED = "verified_mode", TRIAL = "trial_phase";
+    private long trialEnd;
+    private String trialConfiguration;
+    private String target() { return prefs.getString(RATE_CHOICE, "120.0"); }
+    public static boolean knownPhone() {
+        return "samsung".equalsIgnoreCase(Build.MANUFACTURER) && "SM-F9660".equals(Build.MODEL);
+    }
     private static final String TAG = "Cv10RefreshLease";
     private static Cv10RefreshLease instance;
     private final Context context;
@@ -51,7 +57,6 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private long nextAttach;
     private int failures;
     private String lastStatus = "";
-    private String displayStatus = "";
     private final Runnable retry = this::refresh;
     private final Runnable timeout = () -> { if (binding != null && remote == null) failed("UserService callback timeout"); };
 
@@ -65,8 +70,70 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         String runtimePackage = context.getPackageName();
         return ("org.cv10.monado.out_of_process".equals(runtimePackage)
                 || "org.cv10.monado.out_of_process.launcher_preview".equals(runtimePackage))
-                && "samsung".equalsIgnoreCase(Build.MANUFACTURER) && "SM-F9660".equals(Build.MODEL)
                 && context.getSystemService(UserManager.class).isSystemUser();
+    }
+
+    public static String configuration(Context context, String hz) {
+        Display phone = context.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        if (phone == null) return "";
+        Display.Mode mode = phone.getMode();
+        return Build.FINGERPRINT + "/" + mode.getPhysicalWidth() + "x" + mode.getPhysicalHeight() + "@" + hz;
+    }
+
+    public static void recoverFromHome(Context context) {
+        if (supportedPhone(context)) get(context).schedule();
+    }
+
+    public void trial(String rate) {
+        work.post(() -> {
+            if (!offered(rate) || pending() || prefs.contains(MANUAL) || trialEnd != 0) return;
+            trialEnd = SystemClock.elapsedRealtime() + 8000;
+            trialConfiguration = configuration(context, rate);
+            prefs.edit().putBoolean(ENABLED, false).putString(RATE_CHOICE, rate)
+                    .remove(VERIFIED).putString(TRIAL, "testing").commit();
+            refresh();
+        });
+    }
+
+    private boolean verifiedTarget() {
+        return offered(target()) && (knownPhone() && "120.0".equals(target())
+                || configuration(context, target()).equals(prefs.getString(VERIFIED, "")));
+    }
+
+    private boolean offered(String target) {
+        Display phone = displays.getDisplay(Display.DEFAULT_DISPLAY);
+        if (phone == null) return false;
+        Display.Mode current = phone.getMode();
+        for (Display.Mode m : phone.getSupportedModes()) {
+            if (m.getPhysicalWidth() == current.getPhysicalWidth() && m.getPhysicalHeight() == current.getPhysicalHeight()
+                    && m.getRefreshRate() > 60.5f && Math.abs(m.getRefreshRate() - Float.parseFloat(target)) < 0.6f) return true;
+        }
+        return false;
+    }
+
+    private void refreshTrial() throws Exception {
+        long now = SystemClock.elapsedRealtime();
+        if (trialEnd > now && !pending()) {
+            if (remote == null) { attach(); work.postDelayed(retry, Math.max(1, trialEnd - now)); return; }
+            String before = read();
+            if (!prefs.edit().putString(ORIGINAL, before).putBoolean(PENDING,true).commit()) return;
+            if (!target().equals(before)) owned = remote.acquireRate(before, lifetime, target());
+        }
+        if (trialEnd > now) { work.postDelayed(retry,trialEnd - now); return; }
+        Display phone = displays.getDisplay(Display.DEFAULT_DISPLAY);
+        boolean passed = trialEnd != 0 && pending() && phone != null && target().equals(read())
+                && Math.abs(phone.getMode().getRefreshRate() - Float.parseFloat(target())) < 1f
+                && configuration(context,target()).equals(trialConfiguration);
+        String before = prefs.getString(ORIGINAL,null);
+        if (pending() && !Objects.equals(before,read()) && target().equals(read())) {
+            if (remote == null) { attach(); return; }
+            if (!restore()) { failed("Trial restore pending"); return; }
+        } else if (pending()) clearJournal();
+        passed &= Objects.equals(before,read());
+        prefs.edit().putString(TRIAL,passed ? "passed" : "failed")
+                .putString(VERIFIED,passed ? trialConfiguration : "").commit();
+        trialEnd = 0;
+        detach(true);
     }
 
     public static synchronized Cv10RefreshLease get(Context context) {
@@ -90,7 +157,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         thread.start();
         work = new Handler(thread.getLooper());
         args = new Shizuku.UserServiceArgs(new ComponentName(context, Cv10RefreshUserService.class))
-                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(3);
+                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(4);
         if (!supportedPhone(context)) return;
         prefs.registerOnSharedPreferenceChangeListener(options);
         displays.registerDisplayListener(this, work);
@@ -124,6 +191,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         work.post(() -> {
             String phase = prefs.getString(MANUAL, "");
             if (enable && phase.isEmpty()) {
+                if (!verifiedTarget() || "testing".equals(prefs.getString(TRIAL,""))) return;
                 prefs.edit().putBoolean(ENABLED, false).putString(MANUAL, REQUESTED).commit();
             } else if (!enable && !phase.isEmpty()) {
                 if (REQUESTED.equals(phase)) clearManual();
@@ -141,11 +209,16 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         String actual = read();
         // Finish any existing session lease before taking a separate snapshot for the manual hold.
         if (pending()) {
-            if (TARGET.equals(actual)) {
+            if (target().equals(actual)) {
                 if (remote == null) { attach(); return; }
                 if (!restore()) { failed("Session restore pending before manual mode"); return; }
             } else clearJournal();
             actual = read();
+        }
+        if (!RESTORING.equals(phase) && !verifiedTarget()) {
+            if (REQUESTED.equals(phase)) { clearManual(); detach(true); return; }
+            if (!prefs.edit().putString(MANUAL, RESTORING).commit()) { failed("Restore request pending"); return; }
+            phase = RESTORING;
         }
         if (REQUESTED.equals(phase)) {
             if (remote == null) { attach(); return; }
@@ -156,23 +229,23 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         }
         String before = prefs.getString(MANUAL_ORIGINAL, null);
         if (APPLYING.equals(phase)) {
-            if (!TARGET.equals(actual)) {
+            if (!target().equals(actual)) {
                 if (!Objects.equals(actual, before)) { clearManual(); detach(true); return; }
                 if (remote == null) { attach(); return; }
-                if (!remote.setPersistent(before) || !TARGET.equals(read())) {
+                if (!remote.persistRate(before,target()) || !target().equals(read())) {
                     failed("Manual refresh write deferred"); return;
                 }
             }
             if (!prefs.edit().putString(MANUAL, HELD).commit()) { failed("Manual refresh journal unavailable"); return; }
-            status("Manual 120 Hz active");
+            status("Manual refresh floor active");
         } else if (RESTORING.equals(phase)) {
-            if (TARGET.equals(actual) && !Objects.equals(actual, before)) {
+            if (target().equals(actual) && !Objects.equals(actual, before)) {
                 if (remote == null) { attach(); return; }
-                if (!remote.restore(before)) { failed("Manual refresh restore deferred"); return; }
+                if (!remote.restoreRate(before,target())) { failed("Manual refresh restore deferred"); return; }
             }
             clearManual();
             status("Manual refresh ended; previous floor restored or external change retained");
-        } else if (HELD.equals(phase) && !TARGET.equals(actual)) {
+        } else if (HELD.equals(phase) && !target().equals(actual)) {
             clearManual();
             status("External refresh change retained");
         }
@@ -200,24 +273,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     public void close() { onUnbound(); }
 
     private boolean eligibleDisplays() {
-        Display phone = displays.getDisplay(Display.DEFAULT_DISPLAY);
-        if (phone == null) { displayStatus = "primary unavailable"; return false; }
-        Display.Mode current = phone.getMode();
-        int w = current.getPhysicalWidth(), h = current.getPhysicalHeight();
-        float peak = 0;
-        for (Display.Mode mode : phone.getSupportedModes()) {
-            int mw = mode.getPhysicalWidth(), mh = mode.getPhysicalHeight();
-            if ((mw == w && mh == h) || (mw == h && mh == w)) peak = Math.max(peak, mode.getRefreshRate());
-        }
-        boolean cv10 = false;
-        StringBuilder external = new StringBuilder();
-        for (Display d : displays.getDisplays()) {
-            if (d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
-            external.append(d.getDisplayId()).append('/').append(d.getName().trim()).append(' ');
-            if (d.isValid() && "HUAWEIAV03".equalsIgnoreCase(d.getName().trim())) cv10 = true;
-        }
-        displayStatus = "primary=" + w + "x" + h + " peak=" + peak + " external=[" + external + "]";
-        return peak >= 119 && cv10;
+        return verifiedTarget() && MonadoView.findCv10(context) != null;
     }
 
     private boolean pending() { return prefs.getBoolean(PENDING, false); }
@@ -231,7 +287,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private void observe() {
         try {
             if (prefs.contains(MANUAL)) { refresh(); return; }
-            if (owned && !TARGET.equals(read())) {
+            if (owned && !target().equals(read())) {
                 suppressed = true;
                 try { if (remote != null) remote.relinquish(); }
                 finally { clearJournal(); }
@@ -269,7 +325,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             status("Waiting for Shizuku user authorization");
             if (connected && prefs.getBoolean(ENABLED, false) && !warnedPermission) {
                 warnedPermission = true;
-                main.post(() -> Toast.makeText(context, "独立 120 Hz 需要授权：打开 Shizuku → 已授权应用 → Monado CV10。", Toast.LENGTH_LONG).show());
+                main.post(() -> Toast.makeText(context, "保持高刷新率需要授权：打开 Shizuku → 已授权应用 → Monado CV10。", Toast.LENGTH_LONG).show());
             }
             retryAfter(5000); return;
         }
@@ -334,6 +390,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             IBinder now = Shizuku.getBinder();
             if (now != null && !now.pingBinder()) now = null;
             if (!Objects.equals(now, server)) { serverChanged(); return; }
+            if ("testing".equals(prefs.getString(TRIAL,""))) { refreshTrial(); return; }
             String manual = prefs.getString(MANUAL, "");
             if (!manual.isEmpty()) { refreshManual(manual); return; }
             boolean optedIn = prefs.getBoolean(ENABLED, false);
@@ -348,7 +405,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             // is needed to reconcile this case, including a previously absent (null) original.
             if (pending() && !owned) {
                 String actual = read(), original = prefs.getString(ORIGINAL, null);
-                if (!TARGET.equals(actual)) {
+                if (!target().equals(actual)) {
                     if (displaysReady && !Objects.equals(actual, original)) suppressed = true;
                     clearJournal();
                     status(Objects.equals(actual, original) ? "Journal reconciled: original already restored"
@@ -358,7 +415,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             if (!pending() && (!displaysReady || suppressed)) {
                 detach(true);
                 if (connected && optedIn && !displaysReady) {
-                    status("Waiting for CV10/120 Hz: " + displayStatus); retryAfter(2000);
+                    status("Waiting for eligible CV10 displays"); retryAfter(2000);
                 }
                 return;
             }
@@ -366,15 +423,15 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             if (pending() && !restore()) { failed("Refresh restore pending"); return; }
             if (!displaysReady || suppressed) { detach(true); return; }
             String before = read();
-            if (TARGET.equals(before)) { suppressed = true; detach(true); return; }
+            if (target().equals(before)) { suppressed = true; detach(true); return; }
             if (!prefs.edit().putBoolean(PENDING, true).putString(ORIGINAL, before).commit()) {
                 failed("Could not commit refresh journal"); return;
             }
-            owned = remote.acquire(before, lifetime);
+            owned = remote.acquireRate(before, lifetime,target());
             if (owned) {
                 failures = 0;
                 nextAttach = 0;
-                status("Shizuku acquired 120 Hz refresh floor");
+                status("Shizuku acquired requested refresh floor");
             } else {
                 if (!Objects.equals(before, read())) suppressed = true;
                 failed("UserService did not acquire refresh floor");
@@ -385,7 +442,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private boolean restore() {
         if (!pending()) return true;
         try {
-            if (remote == null || !remote.restore(prefs.getString(ORIGINAL, null))) return false;
+            if (remote == null || !remote.restoreRate(prefs.getString(ORIGINAL, null),target())) return false;
             clearJournal();
             Log.i(TAG, "Shizuku restored prior floor or retained external change");
             return true;

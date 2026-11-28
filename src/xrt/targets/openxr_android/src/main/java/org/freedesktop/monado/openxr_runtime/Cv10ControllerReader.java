@@ -214,6 +214,7 @@ public final class Cv10ControllerReader {
             values[20] = mapping.buttons(suppressTrigger);
             values[21] = Cv10PhoneControllerService.extraButtons(mode != Cv10ControllerRoles.SWAPPED);
             values[22] = mapping.curve();
+            org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values, mode != Cv10ControllerRoles.SWAPPED, false);
         }
         if (Log.isLoggable("Cv10Cf20Gyro", Log.DEBUG) && lastGyroLog != sample.arrivalNs) {
             lastGyroLog = sample.arrivalNs;

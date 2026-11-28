@@ -63,6 +63,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
     <queries>
+        <package android:name="org.khronos.openxr.system_runtime_broker"/>
+        <package android:name="alvr.client.stable" />
+        <package android:name="moe.shizuku.privileged.api"/>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

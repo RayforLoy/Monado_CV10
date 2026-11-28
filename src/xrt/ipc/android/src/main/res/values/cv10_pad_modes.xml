@@ -1,0 +1,13 @@
+<resources>
+    <string name="pad_hold">Hold for controls</string>
+    <string name="pad_menu">Controller menu</string>
+    <string name="pad_vr">VR pointer</string>
+    <string name="pad_xbox">Xbox controller</string>
+    <string name="pad_pc">Xbox controller · paired PC</string>
+    <string name="pad_close">Close phone controller</string>
+    <string name="pad_resume">Continue</string>
+    <string name="pad_sleep">Phone controller is closed</string>
+    <string name="pad_wake">Double-tap the center to resume</string>
+    <string name="pad_left">Left stick</string>
+    <string name="pad_right">Right stick</string>
+</resources>

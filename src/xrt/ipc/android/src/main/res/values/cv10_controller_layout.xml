@@ -19,6 +19,4 @@
     <string name="cv10_pad_volume_up">Volume +</string>
     <string name="cv10_pad_volume_down">Volume −</string>
     <string name="cv10_pad_volume_access">Enable key remapping</string>
-    <string name="cv10_pad_close_swipe">← Off</string>
-    <string name="cv10_pad_reopen">Double-tap the center to enable the phone controller</string>
 </resources>

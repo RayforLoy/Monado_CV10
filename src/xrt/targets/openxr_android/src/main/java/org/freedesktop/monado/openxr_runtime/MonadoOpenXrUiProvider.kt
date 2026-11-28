@@ -36,7 +36,7 @@ class MonadoOpenXrUiProvider @Inject constructor(@ApplicationContext val context
             context,
             0,
             Intent.makeMainActivity(
-                ComponentName.createRelative(context, AboutActivity::class.qualifiedName!!)
+                ComponentName.createRelative(context, (if (BuildConfig.inProcess) AboutActivity::class else Cv10HomeActivity::class).qualifiedName!!)
             ),
             flags,
         )

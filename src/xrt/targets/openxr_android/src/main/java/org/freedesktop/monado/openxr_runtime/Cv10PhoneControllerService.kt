@@ -267,6 +267,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
             values[21] = Action.forHand(buttons, false, false).and(Action.BUTTON_MASK).toFloat()
             values[22] = if (right && oppositeButtons) 1f else 0f
         }
+        org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values,right,true)
         return pose.time
     }
 

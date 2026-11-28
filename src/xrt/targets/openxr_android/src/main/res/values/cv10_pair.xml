@@ -1,0 +1,8 @@
+<resources>
+    <string name="pc_pair_help">On the streaming PC, run the CV10 Gamepad helper and enter the address and pairing key shown in its window.</string>
+    <string name="pc_address">PC address</string>
+    <string name="pc_key">32-character pairing key</string>
+    <string name="pc_forget">Forget PC</string>
+    <string name="pc_get">Get helper</string>
+    <string name="pc_invalid">Check the computer address and the 32 hexadecimal digits.</string>
+</resources>

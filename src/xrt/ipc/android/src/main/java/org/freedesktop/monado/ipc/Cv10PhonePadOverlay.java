@@ -22,7 +22,7 @@ final class Cv10PhonePadOverlay {
     private static final String TAG = "Cv10PhonePadOverlay";
     private final Context context;
     private final Cv10PhonePadHost host;
-    private final Object owner;
+    private final Cv10PhonePadConnection owner;
     private final Runnable dismiss;
     private final Predicate<Boolean> suspend;
     private final BooleanSupplier suspended;
@@ -42,7 +42,7 @@ final class Cv10PhonePadOverlay {
         ui.postDelayed(refresh, 350);
     }
 
-    Cv10PhonePadOverlay(Context context, Cv10PhonePadHost host, Object owner, Runnable dismiss,
+    Cv10PhonePadOverlay(Context context, Cv10PhonePadHost host, Cv10PhonePadConnection owner, Runnable dismiss,
                         Predicate<Boolean> suspend, BooleanSupplier suspended, Runnable screenshot) {
         this.context = context;
         this.host = host;
@@ -73,6 +73,8 @@ final class Cv10PhonePadOverlay {
                     new ContextThemeWrapper(windowContext, android.R.style.Theme_Material_NoActionBar),
                     context, currentLayout(), new Cv10PhonePadView.Input() {
                         private int held;
+                        @Override public boolean paired() { return owner.hasPairedPc(); }
+                        @Override public void gamepad(int mode, int[] report) { owner.updateGamepad(mode,report); }
 
                         @Override public void button(int bit, boolean down) {
                             held = down ? held | bit : held & ~bit;
@@ -101,6 +103,7 @@ final class Cv10PhonePadOverlay {
             manager.addView(panel, layout);
             windowManager = manager;
             view = panel;
+            panel.restoreMode(owner.currentMode());
             panel.setSuspended(suspended.getAsBoolean());
             ui.postDelayed(refresh, 350);
             Log.i(TAG, "Controller added to the phone display");

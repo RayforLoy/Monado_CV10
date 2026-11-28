@@ -5,12 +5,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$version = '0.1.4-rc.4'
+$version = '0.1.4-rc.5'
 if ($PreviewAbi -and !$UnifiedPreview) { throw 'PreviewAbi requires UnifiedPreview' }
 $builds = if ($UnifiedPreview) {
     $arguments = @('-Pcv10LauncherPreview=true')
     if ($PreviewAbi) { $arguments += "-Pcv10Abi=$PreviewAbi" }
-    @{ Name = "Monado-CV10-$version.apk"; Arguments = $arguments }
+    $suffix = if ($PreviewAbi) { "-$PreviewAbi" } else { "-universal" }
+    @{ Name = "Monado-CV10-$version$suffix.apk"; Arguments = $arguments }
 } else {
     foreach ($abi in 'arm64-v8a', 'armeabi-v7a') {
         @{ Name = "Monado-CV10-$version-$abi.apk"; Arguments = @("-Pcv10Abi=$abi") }
