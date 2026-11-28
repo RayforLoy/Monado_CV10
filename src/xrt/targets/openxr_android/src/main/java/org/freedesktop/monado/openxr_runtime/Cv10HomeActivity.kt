@@ -98,13 +98,14 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             view.setPadding(edges.left,edges.top,edges.right,edges.bottom)
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
+        // Install the content so the window has a decor view before requesting its insets controller.
+        setContentView(root)
         val light = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK != android.content.res.Configuration.UI_MODE_NIGHT_YES
         androidx.core.view.WindowCompat.getInsetsController(window,root).apply {
             isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light
         }
         window.statusBarColor = getColor(R.color.cv10_ui_surface)
         window.navigationBarColor = getColor(R.color.cv10_ui_surface)
-        setContentView(root)
         render()
     }
     override fun onSaveInstanceState(out: Bundle) {
