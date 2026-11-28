@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><solid android:color="#082456"/></shape></item>
+    <item><inset android:inset="16.6667%"><bitmap android:src="@drawable/cv10_glasses_art"
+        android:gravity="fill" android:filter="true"/></inset></item>
+</layer-list>

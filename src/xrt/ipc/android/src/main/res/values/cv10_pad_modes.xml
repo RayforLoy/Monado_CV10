@@ -10,4 +10,9 @@
     <string name="pad_wake">Double-tap the center to resume</string>
     <string name="pad_left">Left stick</string>
     <string name="pad_right">Right stick</string>
+    <string name="pad_edit">Edit</string>
+    <string name="pad_try">Try full-screen layout</string>
+    <string name="pad_try_back">Use the Android Back gesture or key to return to editing.</string>
+    <string name="pad_finish_try">End preview</string>
+    <string name="pad_restore_control">Restore controls</string>
 </resources>

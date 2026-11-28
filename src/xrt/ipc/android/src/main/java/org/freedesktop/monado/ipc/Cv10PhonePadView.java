@@ -192,6 +192,10 @@ final class Cv10PhonePadView extends FrameLayout {
             hint.setTextColor(Cv10PhonePadSkin.TEXT);
             hint.setTextSize(20); hint.setGravity(Gravity.CENTER);
             sheet.addView(hint);
+            Button restore = menuButton(R.string.pad_restore_control, () -> input.suspend(false));
+            android.widget.LinearLayout.LayoutParams size = new android.widget.LinearLayout.LayoutParams(-2,-2);
+            size.topMargin = dp(16);
+            restore.setLayoutParams(size);
             sheet.setContentDescription(label(R.string.pad_wake));
             sheet.setOnTouchListener((v,event) -> reopen.onTouchEvent(event));
             sheet.setOnClickListener(v -> { if (v.isAccessibilityFocused() || !v.isInTouchMode()) input.suspend(false); });
@@ -207,6 +211,14 @@ final class Cv10PhonePadView extends FrameLayout {
         xbox.setVisibility(!menuOpen && !suspended && mode!=0 ? VISIBLE : GONE);
         sheet.setVisibility(menuOpen || suspended ? VISIBLE : GONE);
         requestLayout();
+    }
+
+    void resetPreviewMode() {
+        cancelControls();
+        mode = 0;
+        menuOpen = false;
+        setSuspended(false);
+        updateFace();
     }
 
     void refreshLayout() {

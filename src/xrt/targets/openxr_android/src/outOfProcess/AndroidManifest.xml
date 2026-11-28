@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <application>
+        <activity android:name="org.cv10.cabletool.MainActivity"
+            android:exported="false" android:enableOnBackInvokedCallback="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
+            android:theme="@style/Cv10HomeTheme"/>
         <activity android:name="org.freedesktop.monado.android_common.AboutActivity" android:exported="false" tools:replace="android:exported">
             <intent-filter tools:node="removeAll" />
         </activity>

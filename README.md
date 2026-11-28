@@ -4,6 +4,10 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
+**v0.1.4-rc.6** 在「设备」首页切换刷新率、授予悬浮窗权限或更新原装手机线。「应用」同时显示名称和包名，「设置 → 输入」可点按 CF20 正面线稿分配按键，也可在实际尺寸的全屏手机手柄上编辑和试用布局。运行时和预览共用拟物摇杆，支持长按菜单和双击恢复。[rc.6 安装包、配套工具和校验值](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.6)
+
+「原装线固件更新」内置 VL105 的 C9.49.6、C9.52.6、C9.53.6 原版，以及基于 53 的供电修改版和供电修改＋锁定 DP Pin C 版。选择固件后点「一键刷入所选固件」，应用先双读、保存原固件，再显示版本和差异供确认。供电修改版在上游提供 5 V / 3 A 固定档并完成协商时，向手机公布 5 V / 2 A；实际电流取决于电源、手机和线材。Pin C 版要求主机支持该显示模式。rc.6 的刷写验证使用主机内存模拟，覆盖五个目标、写入错误与回滚、备份失配和损坏镜像。[原装线固件对照](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/cable-c9536-pin-c.md)
+
 **v0.1.4-rc.5** 提供新的「设备」「应用」「设置」首页。下载 arm64-v8a 预览 APK 后，从「设备」按提示安装 Khronos OpenXR Runtime Broker、选择与当前安装相符的运行时、授权 USB，再从「应用」启动本机 XR 应用。离线安装 Broker 可使用同一发布页的 Khronos 签名 APK。在「设置 → 关于」可手动检查本渠道与手机 ABI 兼容的更新，查看版本说明。[rc.5 安装包、Windows 工具与摘要](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.5)
 
 手机手柄的音量栏旁有长按菜单键，可切换 VR / Xbox 布局或关闭手柄。关闭时屏幕中央会显示双击恢复提示。Xbox 布局向本机 OpenXR 应用提供游戏手柄；ALVR 可使用 Touch 动作。Windows 游戏需要原生 XInput 时，从发布页下载 Windows 接收端，在「设置 → 手柄与输入」配对后从长按菜单切换。[Windows 配对说明](tools/cv10-gamepad/README.md)

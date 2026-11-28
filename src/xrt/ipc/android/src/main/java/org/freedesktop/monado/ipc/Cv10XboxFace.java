@@ -3,9 +3,6 @@ package org.freedesktop.monado.ipc;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RadialGradient;
-import android.graphics.Shader;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -34,10 +31,13 @@ final class Cv10XboxFace extends LinearLayout {
         key(shoulders,"RB",512,0); key(shoulders,"RT",0,6);
         left = new Stick(c,1,strings.getString(R.string.pad_left));
         right = new Stick(c,3,strings.getString(R.string.pad_right));
-        controls.addView(left,new LayoutParams(0,-1,1));
-        controls.addView(new Diamond(c,false),new LayoutParams(0,-1,1));
-        controls.addView(right,new LayoutParams(0,-1,1));
-        controls.addView(new Diamond(c,true),new LayoutParams(0,-1,1));
+        LayoutParams high = new LayoutParams(0,-1,1);
+        LayoutParams low = new LayoutParams(0,-1,1);
+        high.bottomMargin = low.topMargin = Cv10PhonePadSkin.dp(this,24);
+        controls.addView(left,high);
+        controls.addView(new Diamond(c,false),low);
+        controls.addView(right,low);
+        controls.addView(new Diamond(c,true),high);
         key(center,"L3",64,0); key(center,"View",32,0); key(center,"Menu",16,0); key(center,"R3",128,0);
         addView(shoulders,new LayoutParams(-1,-2)); addView(controls,new LayoutParams(-1,0,1)); addView(center,new LayoutParams(-1,-2));
     }
@@ -79,7 +79,12 @@ final class Cv10XboxFace extends LinearLayout {
         Button b=new Button(getContext()); b.setAllCaps(false); b.setText(label); b.setMinWidth(0); b.setMinimumWidth(0);
         b.setPadding(0,0,0,0); Cv10PhonePadSkin.style(b); row.addView(b,new LayoutParams(0,-2,1)); return b;
     }
-    private void send() { sink.report(state.clone()); }
+    private void send() {
+        int[] report = state.clone();
+        if (left.clicked) report[0] |= 64;
+        if (right.clicked) report[0] |= 128;
+        sink.report(report);
+    }
     void neutral() {
         Arrays.fill(state,0); left.reset(); right.reset(); send();
     }
@@ -111,30 +116,58 @@ final class Cv10XboxFace extends LinearLayout {
         } });
     }
     private final class Stick extends View {
-        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Cv10StickSkin skin = new Cv10StickSkin(this);
         final int index;
-        float x,y;
-        Stick(Context c,int index,String description) { super(c); this.index=index; setContentDescription(description); setFocusable(true); }
-        void reset() { x=y=0; invalidate(); }
-        float radius() { return Math.min(Cv10PhonePadSkin.dp(this,80),Math.min(getWidth(),getHeight())*.44f); }
+        final android.view.ViewConfiguration config;
+        int pointer = -1;
+        float downX,downY,lastX,lastY;
+        long lastTap = -1;
+        boolean clicked, tapCandidate;
+        Stick(Context c,int index,String description) {
+            super(c); this.index=index; config=android.view.ViewConfiguration.get(c);
+            setContentDescription(description); setFocusable(true);
+        }
+        void reset() {
+            pointer=-1; clicked=false; tapCandidate=false; lastTap=-1;
+            skin.release();
+        }
+        float radius() { return Math.min(Cv10PhonePadSkin.dp(this,72),Math.min(getWidth(),getHeight())*.44f); }
         @Override protected void onDraw(Canvas canvas) {
-            float cx=getWidth()/2f, cy=getHeight()/2f, r=radius(); if (r<1) return;
-            paint.setColor(0xff68767b); canvas.drawCircle(cx,cy,r,paint);
-            paint.setColor(0xff121b21); canvas.drawCircle(cx,cy,r*.94f,paint);
-            paint.setColor(0xff26343b); canvas.drawCircle(cx,cy,r*.82f,paint);
-            paint.setShader(new RadialGradient(cx+x*r*.55f-r*.15f,cy-y*r*.55f-r*.2f,r*.8f,
-                0xff81939b,0xff33424c,Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx+x*r*.55f,cy-y*r*.55f,r*.46f,paint); paint.setShader(null);
+            skin.draw(canvas,getWidth()/2f,getHeight()/2f,radius());
+        }
+        private void move(float px,float py) {
+            float r=Math.max(1,radius()), x=(px-getWidth()/2f)/r, y=(getHeight()/2f-py)/r;
+            float length=Math.max(1,(float)Math.hypot(x,y));
+            x/=length; y/=length;
+            skin.move(x,y,clicked);
+            state[index]=Math.round(x*32767); state[index+1]=Math.round(y*32767);
+            if (Math.hypot(px-downX,py-downY)>config.getScaledTouchSlop()) tapCandidate=false;
+            send();
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
-            switch(e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: case MotionEvent.ACTION_MOVE:
-                float r=Math.max(1,radius()); x=(e.getX()-getWidth()/2f)/r; y=(getHeight()/2f-e.getY())/r;
-                float length=(float)Math.hypot(x,y); if (length>1) { x/=length; y/=length; } break;
-            case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL: x=y=0; break;
-            default: return true;
+            int action=e.getActionMasked();
+            if (action==MotionEvent.ACTION_DOWN) {
+                pointer=e.getPointerId(0); downX=e.getX(); downY=e.getY();
+                clicked=lastTap>=0 && e.getEventTime()-lastTap<=android.view.ViewConfiguration.getDoubleTapTimeout()
+                        && Math.hypot(downX-lastX,downY-lastY)<=config.getScaledDoubleTapSlop();
+                lastTap=-1; tapCandidate=!clicked;
+                if (clicked) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                move(downX,downY);
+            } else if (action==MotionEvent.ACTION_MOVE) {
+                int i=e.findPointerIndex(pointer);
+                if (i>=0) move(e.getX(i),e.getY(i));
+            } else if (action==MotionEvent.ACTION_POINTER_DOWN) {
+                tapCandidate=false;
+            } else if (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP ||
+                    action==MotionEvent.ACTION_POINTER_UP && e.getPointerId(e.getActionIndex())==pointer) {
+                boolean tap=action==MotionEvent.ACTION_UP && tapCandidate &&
+                        e.getEventTime()-e.getDownTime()<android.view.ViewConfiguration.getLongPressTimeout() &&
+                        Math.hypot(e.getX()-downX,e.getY()-downY)<=config.getScaledTouchSlop();
+                reset();
+                if (tap) { lastTap=e.getEventTime(); lastX=downX; lastY=downY; }
+                state[index]=0; state[index+1]=0; send();
             }
-            state[index]=Math.round(x*32767); state[index+1]=Math.round(y*32767); send(); invalidate(); return true;
+            return true;
         }
     }
 }

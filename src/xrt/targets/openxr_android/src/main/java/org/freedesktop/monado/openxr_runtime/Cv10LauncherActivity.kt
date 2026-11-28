@@ -47,10 +47,8 @@ class Cv10LauncherActivity : Activity() {
         xrOnly = findViewById(R.id.cv10_xr_only)
         adapter = object : ArrayAdapter<Cv10AppEntry>(this, android.R.layout.simple_list_item_2) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val row = convertView ?: layoutInflater.inflate(android.R.layout.simple_list_item_2, parent, false)
-                val app = requireNotNull(getItem(position))
-                row.findViewById<TextView>(android.R.id.text1).text = app.label
-                row.findViewById<TextView>(android.R.id.text2).text = app.component.packageName
+                val row = (convertView as? Cv10AppRow) ?: Cv10AppRow(this@Cv10LauncherActivity)
+                row.bind(requireNotNull(getItem(position)))
                 return row
             }
         }
@@ -65,7 +63,7 @@ class Cv10LauncherActivity : Activity() {
             setOnItemLongClickListener { _, _, position, _ ->
                 val activity = this@Cv10LauncherActivity
                 val app = activity.adapter.getItem(position) ?: return@setOnItemLongClickListener false
-                activity.openAppInfo(app.component.packageName)
+                activity.showPackageDetails(app)
                 true
             }
         }
@@ -151,5 +149,56 @@ internal fun Activity.showPhoneRoles() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val index = roles.indexOfChild(roles.findViewById(roles.checkedRadioButtonId))
                 Cv10ControllerRoles.save(this, enabled.isChecked, index)
+                if (enabled.isChecked && !android.provider.Settings.canDrawOverlays(this)) openOverlaySettings()
             }.show()
     }
+
+internal fun android.app.Activity.openOverlaySettings() {
+    val action = android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+    try {
+        startActivity(android.content.Intent(action, android.net.Uri.parse("package:" + packageName)))
+    } catch (_: android.content.ActivityNotFoundException) {
+        try { startActivity(android.content.Intent(action)) }
+        catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, R.string.desk_overlay_manual, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+internal class Cv10AppRow(context: android.content.Context) : LinearLayout(context) {
+    private val title = TextView(context)
+    private val pkg = TextView(context)
+    init {
+        orientation = VERTICAL
+        val density = resources.displayMetrics.density
+        setPadding((16*density).toInt(),(10*density).toInt(),(16*density).toInt(),(10*density).toInt())
+        minimumHeight = (56*density).toInt()
+        val style = android.util.TypedValue()
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackground,style,true)
+        if (style.resourceId != 0) setBackgroundResource(style.resourceId)
+        title.textSize = 17f
+        title.maxLines = 2
+        title.ellipsize = android.text.TextUtils.TruncateAt.END
+        pkg.textSize = 14f
+        pkg.setSingleLine(true)
+        pkg.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        addView(title); addView(pkg)
+    }
+    fun bind(app: Cv10AppEntry) {
+        title.text = app.label
+        pkg.text = app.component.packageName
+        contentDescription = app.label + ", " + app.component.packageName
+    }
+}
+
+internal fun Activity.showPackageDetails(app: Cv10AppEntry) {
+    val name = app.component.packageName
+    AlertDialog.Builder(this).setTitle(app.label).setMessage(name)
+        .setPositiveButton(R.string.desk_copy_package) { _,_ ->
+            getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText(app.label,name))
+        }.setNeutralButton(R.string.desk_app_details) { _,_ ->
+            try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",name,null))) }
+            catch (_: ActivityNotFoundException) { Toast.makeText(this,name,Toast.LENGTH_LONG).show() }
+        }.setNegativeButton(android.R.string.cancel,null).show()
+}

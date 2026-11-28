@@ -10,4 +10,9 @@
     <string name="pad_wake">双击屏幕中央恢复</string>
     <string name="pad_left">左摇杆</string>
     <string name="pad_right">右摇杆</string>
+    <string name="pad_edit">编辑</string>
+    <string name="pad_try">全屏试用布局</string>
+    <string name="pad_try_back">使用系统返回手势或返回键，可重新打开编辑菜单。</string>
+    <string name="pad_finish_try">结束试用</string>
+    <string name="pad_restore_control">恢复控制</string>
 </resources>

@@ -406,11 +406,12 @@ class Cv10SpatialLauncherActivity : Activity() {
             size: Float,
             color: Int,
             bold: Boolean = false,
+            ellipsis: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
         ) {
             paint.color = color
             paint.textSize = size
             paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            val text = TextUtils.ellipsize(value, paint, maxWidth, TextUtils.TruncateAt.END)
+            val text = TextUtils.ellipsize(value, paint, maxWidth, ellipsis)
             canvas.drawText(text, 0, text.length, x, y - (paint.ascent() + paint.descent()) / 2, paint)
         }
 
@@ -467,7 +468,8 @@ class Cv10SpatialLauncherActivity : Activity() {
                 rounded(badge, 13f, ACCENT)
                 label("XR", badge.left + 18f, badge.centerY(), 42f, 25f, DARK_TEXT, true)
             }
-            label(app.label, textLeft, rect.centerY(), textRight - textLeft, 40f, Color.WHITE, true)
+            label(app.label, textLeft, rect.centerY() - 16f, textRight - textLeft, 36f, Color.WHITE, true)
+            label(app.component.packageName, textLeft, rect.centerY() + 24f, rect.right - 24f - textLeft, 22f, MUTED, ellipsis = TextUtils.TruncateAt.MIDDLE)
             targets.add(HitTarget(rect) {
                 directLaunch.select(app) { close(app) }
             })

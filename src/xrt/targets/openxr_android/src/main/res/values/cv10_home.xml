@@ -54,7 +54,7 @@
     <string name="desk_trialhint">A short trial checks the active phone mode and restores the original setting before enabling persistent boost.</string>
     <string name="desk_pending">Waiting to restore • start Shizuku</string>
     <string name="desk_verified">Trial passed</string>
-    <string name="desk_failed">Trial did not pass</string>
+    <string name="desk_failed">Trial did not pass. Try another supported rate or use system display settings.</string>
     <string name="desk_running">Trial in progress</string>
     <string name="desk_samplerate">Target • %1$s Hz</string>
     <string name="desk_licenses">Project website</string>
@@ -74,4 +74,9 @@
     <string name="desk_slow">The runtime manager is taking longer than expected. Open it to check the selection.</string>
     <string name="desk_back_display">‹  Display &amp; quality</string>
     <string name="desk_back_settings">‹  Settings</string>
+    <string name="desk_cable_update">Original cable firmware</string>
+    <string name="desk_overlay_manual">Open Settings → Apps → Special app access → Display over other apps.</string>
+    <string name="desk_rate_scope">Session boost restores the previous minimum when VR ends. Persistent boost also applies outside VR until you restore it.</string>
+    <string name="desk_copy_package">Copy package name</string>
+    <string name="desk_app_details">System app info</string>
 </resources>

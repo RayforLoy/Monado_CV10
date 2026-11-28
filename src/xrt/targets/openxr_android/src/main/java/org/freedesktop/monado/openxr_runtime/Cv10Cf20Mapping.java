@@ -115,33 +115,56 @@ final class Cv10Cf20Mapping {
 
     static void edit(Activity activity) {
         SharedPreferences prefs = preferences(activity);
-        String[] names = new String[KEYS.length + 1];
-        for (int i = 0; i < KEYS.length; i++)
-            names[i] = activity.getString(KEY_NAMES[i]) + " → " + activity.getString(ACTION_NAMES[choice(prefs, i)]);
-        int curve = new Cv10Cf20Mapping(activity).curve();
-        names[KEYS.length] = activity.getString(R.string.cv10_map_curve) + " · " + activity.getString(CURVES[curve]);
-        new AlertDialog.Builder(activity)
-                .setTitle(R.string.cv10_map_title)
-                .setItems(names, (dialog, item) -> {
-                    boolean chooseCurve = item == KEYS.length;
-                    int[] ids = chooseCurve ? CURVES : ACTION_NAMES;
-                    String[] options = new String[ids.length];
-                    for (int i = 0; i < ids.length; i++) options[i] = activity.getString(ids[i]);
-                    new AlertDialog.Builder(activity)
-                            .setTitle(chooseCurve ? R.string.cv10_map_curve : KEY_NAMES[item])
-                            .setSingleChoiceItems(options, chooseCurve ? curve : choice(prefs, item), (selection, index) -> {
-                                prefs.edit().putInt(chooseCurve ? "curve" : "key_" + item, index).apply();
-                                selection.dismiss();
-                                edit(activity);
-                            })
-                            .setNegativeButton(android.R.string.cancel, (selection, index) -> edit(activity))
-                            .show();
-                })
-                .setNeutralButton(R.string.cv10_map_reset, (dialog, item) -> {
-                    prefs.edit().clear().apply();
-                    edit(activity);
-                })
-                .setNegativeButton(android.R.string.ok, null)
-                .show();
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(activity);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
+        scroll.addView(panel);
+        android.widget.Button[] rows = new android.widget.Button[KEYS.length + 1];
+        String[] descriptions = new String[KEYS.length];
+        for (int i = 0; i < KEYS.length; i++) descriptions[i] = keyLabel(activity,prefs,i);
+        for (int i = 0; i < rows.length; ++i) rows[i] = new android.widget.Button(activity);
+        Cv10Cf20Diagram diagram = new Cv10Cf20Diagram(activity, descriptions, index -> rows[index].performClick());
+        panel.addView(diagram);
+        Runnable refresh = () -> {
+            for (int i = 0; i < KEYS.length; i++) {
+                String label = keyLabel(activity,prefs,i);
+                rows[i].setText(label);
+                diagram.describe(i,label);
+            }
+            int curve = new Cv10Cf20Mapping(activity).curve();
+            rows[KEYS.length].setText(activity.getString(R.string.cv10_map_curve) + " · " + activity.getString(CURVES[curve]));
+        };
+        for (int i = 0; i < rows.length; i++) {
+            final int key = i;
+            final boolean curve = i == KEYS.length;
+            rows[i].setAllCaps(false);
+            rows[i].setOnClickListener(v -> {
+                int[] ids = curve ? CURVES : ACTION_NAMES;
+                String[] options = new String[ids.length];
+                for (int j = 0; j < ids.length; j++) options[j] = activity.getString(ids[j]);
+                new AlertDialog.Builder(activity)
+                        .setTitle(curve ? R.string.cv10_map_curve : KEY_NAMES[key])
+                        .setSingleChoiceItems(options, curve ? new Cv10Cf20Mapping(activity).curve() : choice(prefs,key),
+                                (selection, index) -> {
+                                    prefs.edit().putInt(curve ? "curve" : "key_" + key, index).apply();
+                                    selection.dismiss();
+                                    refresh.run();
+                                }).setNegativeButton(android.R.string.cancel,null).show();
+            });
+            panel.addView(rows[i]);
+        }
+        refresh.run();
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(R.string.cv10_map_title).setView(scroll)
+                .setNeutralButton(R.string.cv10_map_reset,null).setPositiveButton(android.R.string.ok,null).show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
+                new AlertDialog.Builder(activity).setMessage(R.string.cv10_map_reset)
+                        .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,(d,id) -> {
+                            prefs.edit().clear().apply();
+                            refresh.run();
+                        }).show());
+    }
+
+    private static String keyLabel(Activity activity, SharedPreferences prefs, int key) {
+        return activity.getString(KEY_NAMES[key]) + " → " + activity.getString(ACTION_NAMES[choice(prefs,key)]);
     }
 }

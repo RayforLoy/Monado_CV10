@@ -37,7 +37,7 @@
     <string name="desk_session">仅在 VR 会话中保持高刷</string>
     <string name="desk_trial">试用此刷新率</string>
     <string name="desk_hold">持续保持高刷</string>
-    <string name="desk_restore">恢复系统设置</string>
+    <string name="desk_restore">恢复之前的最低刷新率</string>
     <string name="desk_shizuku">配置 Shizuku</string>
     <string name="desk_shhelp">安装 Shizuku 13 或更高版本，通过无线调试启动服务，并授权 Monado CV10。</string>
     <string name="desk_sample">获取测试样例</string>
@@ -54,7 +54,7 @@
     <string name="desk_trialhint">短时试用会核对手机实际刷新率并恢复原设置，通过后才开放持续保持。</string>
     <string name="desk_pending">等待恢复，请启动 Shizuku</string>
     <string name="desk_verified">试用通过</string>
-    <string name="desk_failed">试用未通过</string>
+    <string name="desk_failed">试用未通过。可试用其他支持的档位，或打开系统显示设置。</string>
     <string name="desk_running">正在试用</string>
     <string name="desk_samplerate">目标 · %1$s Hz</string>
     <string name="desk_licenses">项目主页</string>
@@ -74,4 +74,9 @@
     <string name="desk_slow">运行时管理器响应较慢，可打开管理器检查当前选择。</string>
     <string name="desk_back_display">‹  显示与画质</string>
     <string name="desk_back_settings">‹  设置</string>
+    <string name="desk_cable_update">原装线固件更新</string>
+    <string name="desk_overlay_manual">请在系统设置的「特殊应用权限」中打开「显示在其他应用上层」。</string>
+    <string name="desk_rate_scope">会话高刷在退出 VR 时恢复原最低刷新率。持续保持会影响手机日常使用，直到手动恢复。</string>
+    <string name="desk_copy_package">复制完整包名</string>
+    <string name="desk_app_details">系统应用信息</string>
 </resources>

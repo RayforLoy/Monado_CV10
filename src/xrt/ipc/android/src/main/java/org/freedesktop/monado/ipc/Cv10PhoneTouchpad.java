@@ -3,7 +3,6 @@ package org.freedesktop.monado.ipc;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
@@ -17,7 +16,7 @@ final class Cv10PhoneTouchpad extends TextView {
     }
 
     private final Input input;
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Cv10StickSkin skin = new Cv10StickSkin(this);
     private final int slop;
     private final int doubleTapSlop;
     private int finger = -1;
@@ -36,7 +35,7 @@ final class Cv10PhoneTouchpad extends TextView {
         ViewConfiguration config = ViewConfiguration.get(context);
         slop = config.getScaledTouchSlop();
         doubleTapSlop = config.getScaledDoubleTapSlop();
-        setText(label);
+        setText("");
         setContentDescription(description);
         setFocusable(true);
         setTextSize(19);
@@ -60,6 +59,7 @@ final class Cv10PhoneTouchpad extends TextView {
         float denominator = Math.max(radius, (float) Math.hypot(dx, dy));
         float nx = dx / denominator;
         float ny = dy / denominator;
+        if (active) skin.move(nx,ny,clicked); else skin.release();
         input.touch(active, active ? nx : 0f, active ? ny : 0f, transition);
     }
 
@@ -102,7 +102,10 @@ final class Cv10PhoneTouchpad extends TextView {
             tapCandidate = !clicked;
             setPressed(true);
             publish(true, true);
-            if (clicked) input.click(true);
+            if (clicked) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                input.click(true);
+            }
         } else if (action == MotionEvent.ACTION_MOVE) {
             int i = event.findPointerIndex(finger);
             if (i < 0) return true;
@@ -140,26 +143,7 @@ final class Cv10PhoneTouchpad extends TextView {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        float cx = getWidth() / 2f, cy = getHeight() / 2f;
-        int step = dp(22), margin = dp(16);
-        float blank = getPaint().measureText(getText().toString()) / 2f + dp(10);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xff657282);
-        for (float px = cx % step; px < getWidth() - margin; px += step) {
-            if (px < margin) continue;
-            for (float py = cy % step; py < getHeight() - margin; py += step) {
-                if (py >= margin && (Math.abs(px - cx) > blank || Math.abs(py - cy) > dp(18)))
-                    canvas.drawCircle(px, py, dp(1), paint);
-            }
-        }
-        if (finger != -1) {
-            paint.setColor(0x455b98f3);
-            canvas.drawCircle(x, y, dp(23), paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
-            paint.setColor(clicked ? 0xffffc46b : 0xff88b5ff);
-            canvas.drawCircle(x, y, dp(18), paint);
-        }
-        super.onDraw(canvas);
+        float radius = Math.min(dp(72), Math.min(getWidth(),getHeight()) * .46f);
+        skin.draw(canvas,getWidth()/2f,getHeight()/2f,radius);
     }
 }

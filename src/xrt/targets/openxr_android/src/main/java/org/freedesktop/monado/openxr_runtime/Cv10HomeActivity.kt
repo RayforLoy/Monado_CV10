@@ -60,17 +60,22 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private var querying = false
     private var queryAgain = false
     private var displayedStatus = ""
+    private var promptedGlass: Int? = null
     private val dm by lazy { getSystemService(DisplayManager::class.java) }
     private val usb by lazy { getSystemService(UsbManager::class.java) }
-    private val refreshUi by lazy { Cv10RatePage(this) { if (isResumed && sub == S.desk_refresh) render() } }
+    private val refreshUi by lazy { Cv10RatePage(this) { displayedStatus = ""; if (isResumed) notifyDevice() } }
     private val changes = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) { notifyDevice() }
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) promptedGlass = null
+            notifyDevice()
+        }
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         section = state?.getInt("section", DEVICE) ?: DEVICE
         sub = state?.getInt("sub", 0) ?: 0
+        promptedGlass = state?.takeIf { it.containsKey("prompted_glass") }?.getInt("prompted_glass")
         val wide = resources.configuration.screenWidthDp >= 600
         val root = LinearLayout(this).apply { orientation = if (wide) 0 else 1 }
         nav = if (wide) NavigationRailView(this) else BottomNavigationView(this)
@@ -110,6 +115,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     }
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out); out.putInt("section", section); out.putInt("sub",sub)
+        promptedGlass?.let { out.putInt("prompted_glass",it) }
     }
     override fun onResume() {
         super.onResume(); isResumed = true
@@ -119,6 +125,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         }
         androidx.core.content.ContextCompat.registerReceiver(this, changes, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         Cv10RefreshLease.recoverFromHome(this)
+        refreshUi.resume()
         queryBroker(); render()
     }
     override fun onPause() {
@@ -196,7 +203,14 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         val glass = Cv10UsbAccess.find(usb)
         val panel = MonadoView.findCv10(this)
         val allowed = glass != null && usb.hasPermission(glass)
-        val state = listOf(checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,panel?.mode?.modeId).joinToString("|")
+        val overlayAllowed = Settings.canDrawOverlays(this)
+        val refresh = refreshUi.summary()
+        if (glass == null) promptedGlass = null
+        if (isResumed && checked && active == packageName && glass != null && !allowed && promptedGlass != glass.deviceId) {
+            promptedGlass = glass.deviceId
+            Cv10UsbAccess.request(this,usb,glass)
+        }
+        val state = listOf(overlayAllowed,refresh,checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,panel?.mode?.modeId).joinToString("|")
         if (state == displayedStatus && page.childCount > 0) return
         displayedStatus = state
         page.removeAllViews(); heading(S.desk_device)
@@ -210,10 +224,10 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             active != packageName && !installed(BROKER) && !installed("org.khronos.openxr.system_runtime_broker") -> card(S.desk_guide,getString(S.desk_brokerhelp),S.desk_install) {
                 MaterialAlertDialogBuilder(this).setTitle(S.desk_install).setMessage(S.desk_brokerhelp)
                     .setPositiveButton("Google Play") { _,_ -> link("https://play.google.com/store/apps/details?id="+BROKER) }
-                    .setNeutralButton(S.desk_nostore) { _,_ -> link("https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.5/Khronos-OpenXR-Runtime-Broker-1.0.0.apk") }.show()
+                    .setNeutralButton(S.desk_nostore) { _,_ -> link("https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.6/Khronos-OpenXR-Runtime-Broker-1.0.0.apk") }.show()
             }
             active != packageName -> card(S.desk_guide,getString(S.desk_selecthelp,packageName),S.desk_select) {
-                if (!Cv10RuntimeBroker.open(this)) link("https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.5/Khronos-OpenXR-Runtime-Broker-1.0.0.apk")
+                if (!Cv10RuntimeBroker.open(this)) link("https://github.com/RayforLoy/Monado_CV10/releases/download/v0.1.4-rc.6/Khronos-OpenXR-Runtime-Broker-1.0.0.apk")
             }
             glass == null -> card(S.desk_connect,getString(S.desk_cablehelp),S.desk_howto) { message(getString(S.desk_cablehelp)+"\n\n"+getString(S.desk_displayhelp)) }
             !allowed -> card(S.desk_usb,getString(S.desk_usbhelp),S.desk_usb) { Cv10UsbAccess.request(this,usb,glass) }
@@ -228,6 +242,11 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         line("USB · "+getString(if (allowed) S.desk_granted else if (glass != null) S.desk_denied else S.desk_absent),readings)
         line(getString(S.desk_panel)+" · "+(panel?.let { it.mode.let { m -> "${m.physicalWidth} × ${m.physicalHeight} · ${m.refreshRate.toInt()} Hz" } } ?: getString(S.desk_absent)),readings)
         line(getString(S.desk_runtime)+" · "+(if (!checked) getString(S.desk_check) else if (active==packageName) getString(R.string.app_name) else active ?: getString(S.desk_none)),readings)
+        button(getString(S.desk_refresh) + " · " + refresh) { refreshUi.choose() }
+        button(getString(S.desk_allowoverlay) + " · " + getString(if (overlayAllowed) S.desk_granted else S.desk_denied)) {
+            openOverlaySettings()
+        }
+        row(S.desk_cable_update) { startActivity(Intent().setClassName(this, "org.cv10.cabletool.MainActivity")) }
     }
     internal fun displaySettings() {
         try { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
@@ -257,7 +276,14 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                     if (isDestroyed || section != APPS || generation != appsGeneration) return@runOnUiThread
                     container.removeAllViews()
                     if (apps.isEmpty()) line(getString(S.desk_empty_xr),container)
-                    apps.forEach { app -> button(app.label, container) { directLaunch.select(app) { Cv10AppCatalog.launch(this, app) } } }
+                    apps.forEach { app ->
+                        val row = Cv10AppRow(this)
+                        row.bind(app)
+                        row.isFocusable = true
+                        row.setOnClickListener { directLaunch.select(app) { Cv10AppCatalog.launch(this,app) } }
+                        row.setOnLongClickListener { showPackageDetails(app); true }
+                        container.addView(row)
+                    }
                 }
             }
             row(S.desk_applist) { open(Cv10LauncherActivity::class.java) }
@@ -280,7 +306,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 row(S.cv10_controller_title) { action(R.id.cv10_controller) }
                 row(S.cv10_map_title) { action(R.id.cv10_cf20_mapping) }
                 row(S.desk_model) { modelPicker.launch(arrayOf("*/*")) }
-                row(S.desk_allowoverlay) { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+packageName))) }
+                row(S.desk_allowoverlay) { openOverlaySettings() }
                 row(S.desk_xbridge) { Cv10PcPairing.show(this) }
             }
             S.desk_extensions -> {

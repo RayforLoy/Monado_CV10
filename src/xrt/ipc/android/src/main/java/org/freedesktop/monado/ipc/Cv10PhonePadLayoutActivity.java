@@ -10,29 +10,43 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
 public final class Cv10PhonePadLayoutActivity extends Activity {
     private static final String DRAFT = "draft";
     private static final int ACCENT = 0xff8fe5ff;
     private Cv10PhonePadLayout layout, leftLayout, rightLayout;
 
+    private Editor editor;
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         leftLayout = draft(saved, "left", false);
         rightLayout = draft(saved, "right", true);
         layout = saved == null || saved.getBoolean("right_selected", true) ? rightLayout : leftLayout;
-        setContentView(new Editor());
+        editor = new Editor();
+        setContentView(editor);
+        immersive();
     }
+
+    private void immersive() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) immersive();
+    }
+
+    @Override public void onBackPressed() { editor.tools(); }
 
     private Cv10PhonePadLayout draft(Bundle state, String hand, boolean right) {
         int[] values = state == null ? null : state.getIntArray(DRAFT + hand);
@@ -47,89 +61,74 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
     }
 
     private final class Editor extends ViewGroup {
-        private final LinearLayout toolbar;
-        private final FrameLayout preview;
+        private final Button menu;
         private final Cv10PhonePadView pad;
         private final Handles handles;
-        private final Button hand;
+        private boolean trying;
+        private int topInset, rightInset;
 
         Editor() {
             super(Cv10PhonePadLayoutActivity.this);
-            setBackgroundColor(0xff1a222e);
-            setOnApplyWindowInsetsListener((v, insets) -> {
-                if (Build.VERSION.SDK_INT >= 30) {
-                    android.graphics.Insets safe = insets.getInsets(
-                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                    v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-                } else {
-                    v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                            insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            setOnApplyWindowInsetsListener((view,insets) -> {
+                if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                    topInset = insets.getDisplayCutout().getSafeInsetTop();
+                    rightInset = insets.getDisplayCutout().getSafeInsetRight();
+                    requestLayout();
                 }
                 return insets;
             });
-            toolbar = new LinearLayout(getContext());
-            toolbar.setOrientation(LinearLayout.VERTICAL);
-            toolbar.setPadding(dp(12), dp(8), dp(12), dp(6));
-            TextView title = caption(R.string.cv10_pad_layout_title, 20, Cv10PhonePadSkin.TEXT);
-            if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
-            toolbar.addView(title);
-            LinearLayout actions = new LinearLayout(getContext());
-            actions.setGravity(Gravity.CENTER);
-            addAction(actions, android.R.string.cancel, v -> finish(), false);
-            addAction(actions, R.string.cv10_pad_layout_reset, v -> reset(), false);
-            addAction(actions, R.string.cv10_pad_layout_save, v -> {
-                leftLayout.save(getContext());
-                rightLayout.save(getContext());
-                finish();
-            }, true);
-            toolbar.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-            LinearLayout options = new LinearLayout(getContext());
-            hand = addAction(options, handLabel(), v -> switchHand(), true);
-            addAction(options, R.string.cv10_pad_controls, v -> chooseControls(), false);
-            addAction(options, R.string.cv10_pad_volume_keys, v -> chooseVolumeKey(), false);
-            toolbar.addView(options, new LinearLayout.LayoutParams(-1, -2));
-            toolbar.addView(caption(R.string.cv10_pad_layout_drag, 13, Cv10PhonePadSkin.HINT));
-
-            preview = new FrameLayout(getContext());
-            preview.setPivotX(0);
-            preview.setPivotY(0);
             pad = new Cv10PhonePadView(getContext(), getContext(), layout, new Cv10PhonePadView.Input() {
                 @Override public void button(int bit, boolean down) {}
                 @Override public void touch(boolean active, float x, float y, boolean edge) {}
                 @Override public void recenter() {}
                 @Override public void screenshot() {}
                 @Override public void volume(float fraction) {}
-                @Override public void suspend(boolean value) {}
+                @Override public void suspend(boolean value) { setPreviewSuspended(value); }
             });
             pad.setElevation(0);
             pad.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             handles = new Handles();
-            preview.addView(pad, new FrameLayout.LayoutParams(-1, -1));
-            preview.addView(handles, new FrameLayout.LayoutParams(-1, -1));
-            addView(preview);
-            addView(toolbar);
+            addView(pad);
+            addView(handles);
+            menu = new Button(getContext());
+            menu.setText(R.string.pad_edit);
+            menu.setAllCaps(false);
+            menu.setOnClickListener(v -> { if (trying) setTrying(false); else tools(); });
+            addView(menu);
         }
 
+        private void setPreviewSuspended(boolean suspended) { pad.setSuspended(suspended); }
         private int dp(int value) { return Cv10PhonePadSkin.dp(this, value); }
 
-        private TextView caption(int text, int sp, int color) {
-            TextView view = new TextView(getContext());
-            view.setGravity(Gravity.CENTER);
-            view.setText(text);
-            view.setTextColor(color);
-            view.setTextSize(sp);
-            return view;
+        private void tools() {
+            String[] items = {getString(trying ? R.string.pad_edit : R.string.pad_try),
+                    getString(handLabel()),getString(R.string.cv10_pad_controls),
+                    getString(R.string.cv10_pad_volume_keys),getString(R.string.cv10_pad_layout_reset),
+                    getString(R.string.cv10_pad_layout_save),getString(android.R.string.cancel)};
+            new AlertDialog.Builder(getContext()).setTitle(R.string.cv10_pad_layout_title)
+                    .setItems(items,(dialog,index) -> {
+                        switch (index) {
+                        case 0: setTrying(!trying); break;
+                        case 1: switchHand(); setTrying(false); break;
+                        case 2: chooseControls(); break;
+                        case 3: chooseVolumeKey(); break;
+                        case 4: reset(); setTrying(false); break;
+                        case 5: leftLayout.save(getContext()); rightLayout.save(getContext()); finish(); break;
+                        case 6: finish(); break;
+                        }
+                    }).show();
         }
 
-        private Button addAction(LinearLayout row, int label, OnClickListener click, boolean primary) {
-            Button button = new Button(getContext());
-            button.setAllCaps(false);
-            button.setText(label);
-            Cv10PhonePadSkin.style(button);
-            if (primary) button.setTextColor(ACCENT);
-            button.setOnClickListener(click);
-            row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
-            return button;
+        private void setTrying(boolean value) {
+            trying = value;
+            handles.finishGesture(false);
+            handles.setVisibility(value ? GONE : VISIBLE);
+            menu.setText(value ? R.string.pad_finish_try : R.string.pad_edit);
+            pad.setImportantForAccessibility(value ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO :
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if (value) android.widget.Toast.makeText(getContext(),R.string.pad_try_back,
+                    android.widget.Toast.LENGTH_LONG).show();
+            else pad.resetPreviewMode();
         }
 
         private int handLabel() { return layout.right() ? R.string.cv10_pad_right : R.string.cv10_pad_left; }
@@ -138,7 +137,6 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
             handles.finishGesture(false);
             handles.selected = -1;
             layout = layout.right() ? leftLayout : rightLayout;
-            hand.setText(handLabel());
             pad.setControlLayout(layout);
             handles.invalidate();
         }
@@ -198,29 +196,26 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
             setMeasuredDimension(width, height);
-            int w = Math.max(0, width - getPaddingLeft() - getPaddingRight());
-            int h = Math.max(0, height - getPaddingTop() - getPaddingBottom());
-            toolbar.measure(exact(w), MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST));
-            // Scale the whole phone panel to fit beneath the toolbar. Editing and playback use the
-            // same control plane even though the toolbar reduces the visible preview.
-            preview.measure(exact(Math.min(w, h)), exact(Math.max(w, h)));
+            pad.measure(exact(width),exact(height));
+            handles.measure(exact(Math.min(width,height)),exact(Math.max(width,height)));
+            menu.measure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(height,MeasureSpec.AT_MOST));
         }
 
         private int exact(int size) { return MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY); }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int w = toolbar.getMeasuredWidth(), h = toolbar.getMeasuredHeight();
-            int left = getPaddingLeft(), top = getPaddingTop();
-            toolbar.layout(left, top, left + w, top + h);
-            int phoneWidth = preview.getMeasuredWidth(), phoneHeight = preview.getMeasuredHeight();
-            int remaining = Math.max(0, b - t - top - getPaddingBottom() - h - dp(8));
-            float scale = Math.min((float) Math.max(0, w - dp(16)) / Math.max(1, phoneWidth),
-                    (float) remaining / Math.max(1, phoneHeight));
-            int x = left + Math.round((w - scale * phoneWidth) / 2);
-            int y = top + h + Math.round((remaining - scale * phoneHeight) / 2);
-            preview.layout(x, y, x + phoneWidth, y + phoneHeight);
-            preview.setScaleX(scale);
-            preview.setScaleY(scale);
+            int w = r-l, h = b-t;
+            pad.layout(0,0,w,h);
+            handles.layout(0,0,handles.getMeasuredWidth(),handles.getMeasuredHeight());
+            int rotation = getDisplay() == null ? 0 : getDisplay().getRotation();
+            int degrees = w <= h ? 0 : rotation == android.view.Surface.ROTATION_270 ? 90 : -90;
+            handles.setPivotX(0); handles.setPivotY(0);
+            handles.setRotation(degrees);
+            handles.setTranslationX(degrees == 90 ? w : 0);
+            handles.setTranslationY(degrees == -90 ? h : 0);
+            int right = w-rightInset-dp(6), top = topInset+dp(4);
+            menu.layout(right-menu.getMeasuredWidth(),top,right,top+menu.getMeasuredHeight());
             handles.invalidate();
         }
 
