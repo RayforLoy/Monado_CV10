@@ -9,7 +9,7 @@ import java.util.WeakHashMap;
 
 /** Override only the client window hosting a visible phone controller, on its UI thread. */
 final class Cv10PhonePadBrightness implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
-    private static final float PAD_BRIGHTNESS = 0.10f;
+    static final float PAD_BRIGHTNESS = 0.10f;
     private static final WeakHashMap<Window, WindowState> windows = new WeakHashMap<>();
 
     private static final class WindowState {

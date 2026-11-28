@@ -86,7 +86,11 @@ android_prober_autoprobe(struct xrt_auto_prober *xap,
 	struct xrt_device *cf20 = cv10_controller_create(out_xdevs[0], false);
 	struct xrt_device *phone = cv10_controller_create(out_xdevs[0], true);
 	if (cf20) out_xdevs[count++] = cf20;
-	if (phone) out_xdevs[count++] = phone;
+	if (phone) {
+		out_xdevs[count++] = phone;
+		struct xrt_device *buttons = cv10_phone_buttons_create(out_xdevs[0]);
+		if (buttons) out_xdevs[count++] = buttons;
+	}
 	return count;
 }
 

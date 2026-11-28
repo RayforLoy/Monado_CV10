@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_pad_home">Home</string>
+    <string name="cv10_pad_screenshot">Screenshot</string>
+    <string name="cv10_pad_a">A · R</string>
+    <string name="cv10_pad_b">B · R</string>
+    <string name="cv10_pad_x">X · L</string>
+    <string name="cv10_pad_y">Y · L</string>
+    <string name="cv10_pad_grip_r">Grip · R</string>
+    <string name="cv10_pad_grip_l">Grip · L</string>
+    <string name="cv10_pad_latch_r">Grip toggle · R</string>
+    <string name="cv10_pad_latch_l">Grip toggle · L</string>
+    <string name="cv10_pad_system_volume">System volume</string>
+    <string name="cv10_pad_volume_gestures">Double-tap + drag for volume · Swipe up and hold 2 s to recenter</string>
+    <string name="cv10_pad_right">Right hand</string>
+    <string name="cv10_pad_left">Left hand</string>
+    <string name="cv10_pad_controls">Controls</string>
+    <string name="cv10_pad_volume_keys">Volume keys</string>
+    <string name="cv10_pad_volume_up">Volume +</string>
+    <string name="cv10_pad_volume_down">Volume −</string>
+    <string name="cv10_pad_volume_access">Enable key remapping</string>
+    <string name="cv10_pad_close_swipe">← Off</string>
+    <string name="cv10_pad_reopen">Double-tap the center to enable the phone controller</string>
+</resources>

@@ -257,6 +257,15 @@ append_resolved_input(struct oxr_logger *log,
 
 	enum xrt_input_name target_name = source_input;
 	enum xrt_input_name target_dpad_activate = source_dpad_activate;
+	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER) {
+		if (source_input == XRT_INPUT_TOUCH_AIM_POSE) target_name = XRT_INPUT_SIMPLE_AIM_POSE;
+		if (source_input == XRT_INPUT_TOUCH_GRIP_POSE) target_name = XRT_INPUT_SIMPLE_GRIP_POSE;
+	}
+	if (log->inst != NULL && log->inst->quirks.alvr_cv10_phone_grip &&
+	    dev->name == XRT_DEVICE_CV10_PHONE && source_input == XRT_INPUT_TOUCH_GRIP_POSE &&
+	    (strcmp(action_name, "left_grip_pose") == 0 || strcmp(action_name, "right_grip_pose") == 0)) {
+		target_name = XRT_INPUT_CV10_PHONE_ALVR_GRIP_POSE;
+	}
 
 	struct xrt_input *input = oxr_io_cache_find_input(io_cache, dev, target_name);
 	if (input == NULL) {

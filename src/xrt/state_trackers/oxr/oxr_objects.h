@@ -1335,6 +1335,9 @@ struct oxr_instance
 		 * when calling xrEndFrame.
 		 */
 		bool no_layer_flags_bit_validation;
+
+		//! ALVR Client streams a grip pose for the SteamVR controller ray.
+		bool alvr_cv10_phone_grip;
 	} quirks;
 
 	//! Debug messengers

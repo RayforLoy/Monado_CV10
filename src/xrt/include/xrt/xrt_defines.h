@@ -1495,6 +1495,8 @@ enum xrt_input_name
 	XRT_INPUT_CV10_CF20_MODEL_POSE                              = XRT_INPUT_NAME(0x1500, POSE),
 	//! Internal grip pose from the active Monado phone touchpad and rotation sensor.
 	XRT_INPUT_CV10_PHONE_MODEL_POSE                             = XRT_INPUT_NAME(0x1F0A, POSE),
+	//! Phone grip for the ALVR Client's SteamVR Touch-model laser.
+	XRT_INPUT_CV10_PHONE_ALVR_GRIP_POSE                         = XRT_INPUT_NAME(0x1F0B, POSE),
 	XRT_INPUT_HUAWEI_HOME_CLICK                                 = XRT_INPUT_NAME(0x1F01, BOOLEAN),
 	XRT_INPUT_HUAWEI_BACK_CLICK                                 = XRT_INPUT_NAME(0x1F02, BOOLEAN),
 	XRT_INPUT_HUAWEI_VOLUME_UP_CLICK                            = XRT_INPUT_NAME(0x1F03, BOOLEAN),

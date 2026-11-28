@@ -222,6 +222,7 @@ apply_quirks(struct oxr_logger *log, struct oxr_instance *inst, const XrInstance
 	inst->quirks.no_texture_source_alpha = false;
 	inst->quirks.no_usage_bit_validation_in_create_swapchain = false;
 	inst->quirks.no_layer_flags_bit_validation = false;
+	inst->quirks.alvr_cv10_phone_grip = strcmp("ALVR Client", create_info->applicationInfo.applicationName) == 0;
 
 	if (starts_with("UnrealEngine", inst->appinfo.detected.engine.name) && //
 	    inst->appinfo.detected.engine.major == 4 &&                        //

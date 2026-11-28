@@ -39,6 +39,8 @@ import java.util.WeakHashMap;
 public class MonadoView extends SurfaceView
         implements SurfaceHolder.Callback, SurfaceHolder.Callback2 {
     private static final String TAG = "MonadoView";
+    // Only read or updated on the main thread.
+    private static MonadoView cv10Output;
 
     private final Object currentSurfaceHolderSync = new Object();
 
@@ -53,6 +55,7 @@ public class MonadoView extends SurfaceView
     private SystemUiController systemUiController = null;
     // Only accessed on the UI thread. Android dismisses presentations on display removal.
     private Presentation presentation;
+    private boolean isCv10Output;
 
     public MonadoView(Context context) {
         super(context);
@@ -236,6 +239,7 @@ public class MonadoView extends SurfaceView
             target = target.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         }
         final MonadoView view = pointer == 0 ? new MonadoView(target) : new MonadoView(target, pointer);
+        view.isCv10Output = true;
         Display.Mode preferred = null;
         for (Display.Mode mode : display.getSupportedModes()) {
             if (mode.getPhysicalWidth() == 3200 && mode.getPhysicalHeight() == 1600
@@ -531,6 +535,7 @@ public class MonadoView extends SurfaceView
             this.height = height;
             currentSurfaceHolderSync.notifyAll();
         }
+        if (isCv10Output) cv10Output = this;
         Log.i(
                 TAG,
                 "surfaceChanged, w = "
@@ -544,6 +549,7 @@ public class MonadoView extends SurfaceView
     @Override
     public void surfaceDestroyed(@NonNull SurfaceHolder surfaceHolder) {
         Log.i(TAG, "surfaceDestroyed: Lost our surface.");
+        if (cv10Output == this) cv10Output = null;
         boolean lost = false;
         synchronized (currentSurfaceHolderSync) {
             if (surfaceHolder == currentSurfaceHolder) {
@@ -566,5 +572,18 @@ public class MonadoView extends SurfaceView
     public void surfaceRedrawNeeded(@NonNull SurfaceHolder surfaceHolder) {
         //        currentSurfaceHolder = surfaceHolder;
         Log.i(TAG, "surfaceRedrawNeeded");
+    }
+
+    /** Captures the runtime's CV10 composition surface from the process that owns it. */
+    public static void captureCv10Screenshot(Context context) {
+        Context app = context.getApplicationContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            MonadoView view = cv10Output;
+            if (view == null || !view.isShown() || !view.getHolder().getSurface().isValid()) {
+                Cv10VrScreenshot.unavailable(app);
+                return;
+            }
+            Cv10VrScreenshot.capture(app, view.getHolder().getSurface(), view.width, view.height);
+        });
     }
 }

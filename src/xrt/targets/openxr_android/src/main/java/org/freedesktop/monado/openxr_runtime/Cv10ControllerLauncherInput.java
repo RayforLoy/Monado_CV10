@@ -30,10 +30,12 @@ final class Cv10ControllerLauncherInput {
     static final int SWIPE_RIGHT = 6;
     static final long HOME_HOLD_MILLIS = 1000;
     private static final long DOUBLE_HOME_MILLIS = 350;
+    private static final long HOME_PULSE_GAP_MILLIS = 100;
 
     private final Context context;
     private final BooleanSupplier doubleHomeEnabled;
     private final Consumer<Cv10ControllerLink.Sample> doubleHome;
+    private final Runnable homeAction;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final BroadcastReceiver request = new BroadcastReceiver() {
         @Override
@@ -55,9 +57,7 @@ final class Cv10ControllerLauncherInput {
     private int touchStartX, touchStartY, touchX, touchY;
     private final Runnable finishHomePress = () -> {
         if (ready && homeStart != 0) {
-            clearPendingHome();
-            send(RECENTER, homeStart);
-            homeStart = 0;
+            finishHold();
         }
     };
     private final Runnable sendPendingHome = () -> {
@@ -66,10 +66,11 @@ final class Cv10ControllerLauncherInput {
     };
 
     Cv10ControllerLauncherInput(Context context, BooleanSupplier doubleHomeEnabled,
-                                Consumer<Cv10ControllerLink.Sample> doubleHome) {
+                                Consumer<Cv10ControllerLink.Sample> doubleHome, Runnable homeAction) {
         this.context = context.getApplicationContext();
         this.doubleHomeEnabled = doubleHomeEnabled;
         this.doubleHome = doubleHome;
+        this.homeAction = homeAction;
         ContextCompat.registerReceiver(this.context, request, new IntentFilter(REQUEST),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
     }
@@ -93,9 +94,8 @@ final class Cv10ControllerLauncherInput {
         send(ready ? CONNECTED : DISCONNECTED, 0);
     }
 
-    void onInput(Cv10ControllerLink.Sample sample) {
+    void onInput(Cv10ControllerLink.Sample sample, boolean pressed) {
         Cv10ControllerReport report = sample.report;
-        boolean pressed = report.isPressed(Cv10ControllerReport.HOME);
         if (receivedReport && pressed != homeDown) {
             if (pressed) {
                 homeStart = SystemClock.uptimeMillis();
@@ -103,15 +103,14 @@ final class Cv10ControllerLauncherInput {
                     handler.removeCallbacks(sendPendingHome);
                     sendPendingHome.run();
                 }
-                secondHome = pendingHome != 0 && doubleHomeEnabled.getAsBoolean();
+                secondHome = pendingHome != 0;
                 if (secondHome) handler.removeCallbacks(sendPendingHome);
                 handler.postDelayed(finishHomePress, HOME_HOLD_MILLIS);
             } else if (homeStart != 0) {
                 handler.removeCallbacks(finishHomePress);
                 long duration = SystemClock.uptimeMillis() - homeStart;
                 if (duration >= HOME_HOLD_MILLIS) {
-                    clearPendingHome();
-                    send(RECENTER, homeStart);
+                    finishHold();
                 } else if (secondHome && duration <= DOUBLE_HOME_MILLIS && doubleHomeEnabled.getAsBoolean()) {
                     clearPendingHome();
                     doubleHome.accept(sample);
@@ -119,13 +118,9 @@ final class Cv10ControllerLauncherInput {
                     if (pendingHome != 0) {
                         send(HOME, pendingHome);
                         clearPendingHome();
-                    }
-                    if (doubleHomeEnabled.getAsBoolean() && duration <= DOUBLE_HOME_MILLIS) {
-                        pendingHome = homeStart;
-                        pendingHomeUntil = SystemClock.uptimeMillis() + DOUBLE_HOME_MILLIS;
-                        handler.postDelayed(sendPendingHome, DOUBLE_HOME_MILLIS);
+                        queueHome(homeStart, HOME_PULSE_GAP_MILLIS);
                     } else {
-                        send(HOME, homeStart);
+                        queueHome(homeStart, DOUBLE_HOME_MILLIS);
                     }
                 }
                 homeStart = 0;
@@ -158,6 +153,31 @@ final class Cv10ControllerLauncherInput {
         secondHome = false;
     }
 
+    void cancelMappedHome() {
+        handler.removeCallbacks(finishHomePress);
+        homeStart = 0;
+        clearPendingHome();
+    }
+
+    private void queueHome(long started, long delay) {
+        pendingHome = started;
+        pendingHomeUntil = SystemClock.uptimeMillis() + delay;
+        handler.postDelayed(sendPendingHome, delay);
+    }
+
+    private void finishHold() {
+        long started = homeStart;
+        boolean controllerOnly = secondHome;
+        homeStart = 0;
+        clearPendingHome();
+        if (!ready || Cv10ControllerRoles.mode(context) == Cv10ControllerRoles.PHONE_ONLY) return;
+        if (controllerOnly) {
+            recenterGeneration++;
+        } else {
+            send(RECENTER, started);
+        }
+    }
+
     void close() {
         // Serialize receiver teardown with GATT's final onReady(false).
         handler.post(() -> context.unregisterReceiver(request));
@@ -167,17 +187,16 @@ final class Cv10ControllerLauncherInput {
         Intent event = new Intent(EVENT).setPackage(context.getPackageName())
                 .putExtra(KIND, kind).putExtra(START_TIME, started);
         if (kind != RECENTER) {
+            if (kind == HOME) homeAction.run();
             context.sendBroadcast(event);
             return;
         }
         int link = connectionGeneration;
-        // A focused spatial launcher owns its panel and pointer recenter. Other clients use runtime yaw.
+        // A focused spatial launcher handles view recentering itself.
         context.sendOrderedBroadcast(event, null, new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent received) {
                 if (getResultCode() != Activity.RESULT_OK && ready && connectionGeneration == link &&
                         Cv10ControllerRoles.mode(context) != Cv10ControllerRoles.PHONE_ONLY) {
-                    recenterGeneration++;
-                    Cv10PhoneControllerService.recenterToHead();
                     nativeRequestViewRecenter(System.nanoTime());
                 }
             }

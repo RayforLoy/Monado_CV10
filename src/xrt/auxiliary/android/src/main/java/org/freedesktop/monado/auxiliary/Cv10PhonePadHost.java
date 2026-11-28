@@ -8,4 +8,5 @@ public interface Cv10PhonePadHost {
     void buttons(Object client, int buttons);
     void touch(Object client, boolean active, float x, float y);
     void recenter(Object client);
+    void setVolume(Object client, float fraction);
 }

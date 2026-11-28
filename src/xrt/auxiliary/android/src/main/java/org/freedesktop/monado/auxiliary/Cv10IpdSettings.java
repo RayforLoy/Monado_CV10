@@ -7,7 +7,7 @@ import android.content.SharedPreferences;
 /** Stores the CV10 OpenXR eye separation independently of the lens geometry. */
 public final class Cv10IpdSettings {
     public static final int MIN_MM = 55;
-    public static final int MAX_MM = 71;
+    public static final int MAX_MM = 80;
     public static final int DEFAULT_MM = 63;
     public static final String IPD_MM = "ipd_mm";
 

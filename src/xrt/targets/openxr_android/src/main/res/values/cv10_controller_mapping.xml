@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_map_title">CF20 button mapping</string>
+    <string name="cv10_map_touch">Touchpad press</string>
+    <string name="cv10_map_trigger">Trigger</string>
+    <string name="cv10_map_back">Back</string>
+    <string name="cv10_map_volume_up">Volume +</string>
+    <string name="cv10_map_volume_down">Volume −</string>
+    <string name="cv10_map_home">Home</string>
+    <string name="cv10_map_disabled">Disabled</string>
+    <string name="cv10_map_stick_click">Stick press</string>
+    <string name="cv10_map_a">A (right)</string>
+    <string name="cv10_map_b">B (right)</string>
+    <string name="cv10_map_x">X (left)</string>
+    <string name="cv10_map_y">Y (left)</string>
+    <string name="cv10_map_grip">Grip while pressed</string>
+    <string name="cv10_map_grip_toggle">Grip toggle / hold</string>
+    <string name="cv10_map_menu">Menu (left)</string>
+    <string name="cv10_map_curve">Stick response curve</string>
+    <string name="cv10_map_linear">Linear</string>
+    <string name="cv10_map_soft">Finer near center</string>
+    <string name="cv10_map_fast">Faster near center</string>
+    <string name="cv10_map_reset">Restore defaults</string>
+    <string name="cv10_volume_service">Monado CV10 volume buttons</string>
+    <string name="cv10_volume_service_description">Remaps only the volume keys when the Monado CV10 phone controller is active.</string>
+</resources>

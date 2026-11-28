@@ -17,6 +17,12 @@
         android:id="@+id/cv10_controller"
         android:title="@string/cv10_controller_title" />
     <item
+        android:id="@+id/cv10_phone_pad_layout"
+        android:title="@string/cv10_pad_layout_title" />
+    <item
+        android:id="@+id/cv10_cf20_mapping"
+        android:title="@string/cv10_map_title" />
+    <item
         android:id="@+id/cv10_ipd"
         android:title="@string/cv10_ipd_title" />
     <item

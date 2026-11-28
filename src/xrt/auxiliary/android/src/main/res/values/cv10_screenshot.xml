@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_capture_unavailable">No CV10 image to capture</string>
+    <string name="cv10_capture_saved">CV10 screenshot saved</string>
+    <string name="cv10_capture_failed">Could not save CV10 screenshot</string>
+</resources>

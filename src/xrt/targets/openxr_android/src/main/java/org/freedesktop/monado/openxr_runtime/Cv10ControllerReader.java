@@ -11,10 +11,14 @@ import android.os.Looper;
 import android.util.Log;
 
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
+import org.freedesktop.monado.auxiliary.MonadoView;
 
 /** JNI entry point used by the out-of-process runtime. */
 public final class Cv10ControllerReader {
+    private long handledSharedCenter;
+    private int sharedCenterGeneration;
     private static final long REPORT_TIMEOUT_NS = 250_000_000L;
+    private static final String SCREENSHOT_TAG = "Cv10ScreenshotChord";
     private final Cv10ControllerLauncherInput launcherInput;
     private final Cv10ControllerLink link;
     private final Context context;
@@ -31,17 +35,25 @@ public final class Cv10ControllerReader {
     private ToneGenerator tones;
     private long lastCalibrationReport;
     private boolean suppressTrigger;
+    private int lastScreenshotButtons;
+    private final Cv10Cf20Mapping mapping;
 
     private Cv10ControllerReader(Context context, String address) {
         this.context = context;
         this.address = address;
         simulation = Cv10SimulationSettings.preferences(context);
+        mapping = new Cv10Cf20Mapping(context);
         launcherInput = address != null ? new Cv10ControllerLauncherInput(context,
-                this::oneShotEnabled, this::togglePositionCalibration) : null;
+                this::oneShotEnabled, this::togglePositionCalibration, mapping::homePulse) : null;
         link = address != null ? new Cv10ControllerLink(context, address, new Cv10ControllerLink.Listener() {
             @Override
             public void onReady(boolean ready) {
-                if (!ready) abortPositionCalibration();
+                if (!ready) {
+                    abortPositionCalibration();
+                    mapping.reset();
+                    lastScreenshotButtons = 0;
+                    Cv10ControllerRoles.noteCf20Report(0);
+                }
                 launcherInput.onReady(ready);
             }
 
@@ -52,7 +64,16 @@ public final class Cv10ControllerReader {
                         !positionCalibration.sample(sample.arrivalNs, sample.report))) {
                     abortPositionCalibration();
                 }
-                if (Cv10ControllerRoles.mode(context) != Cv10ControllerRoles.PHONE_ONLY) launcherInput.onInput(sample);
+                if (Cv10ControllerRoles.mode(context) != Cv10ControllerRoles.PHONE_ONLY) {
+                    boolean screenshot = mapping.update(sample.report, launcherInput::cancelMappedHome);
+                    int screenshotButtons = sample.report.buttons;
+                    if (screenshotButtons != lastScreenshotButtons && Log.isLoggable(SCREENSHOT_TAG, Log.DEBUG)) {
+                        Log.d(SCREENSHOT_TAG, "buttons=" + screenshotButtons + " capture=" + screenshot);
+                    }
+                    lastScreenshotButtons = screenshotButtons;
+                    launcherInput.onInput(sample, mapping.homeDown());
+                    if (screenshot) MonadoView.captureCv10Screenshot(context);
+                }
             }
         }) : null;
     }
@@ -132,14 +153,17 @@ public final class Cv10ControllerReader {
     public long read(float[] values) {
         Cv10ControllerLink.Sample sample = link == null ? null : link.latestInput;
         if (sample == null || sample.report == null || System.nanoTime() - sample.arrivalNs > REPORT_TIMEOUT_NS) {
+            Cv10ControllerRoles.noteCf20Report(0);
             calibration.reset();
             suppressTrigger = false;
             return 0;
         }
         final int mode = Cv10ControllerRoles.mode(context);
         if (mode == Cv10ControllerRoles.PHONE_ONLY) return 0;
+        Cv10ControllerRoles.noteCf20Report(sample.arrivalNs);
         Cv10ControllerReport report = sample.report;
-        boolean trigger = report.isPressed(Cv10ControllerReport.TRIGGER);
+        int buttons = report.buttons & ~mapping.screenshotConsumedKeys();
+        boolean trigger = (buttons & Cv10ControllerReport.TRIGGER) != 0;
         if (!trigger) {
             suppressTrigger = false;
             calibration.reset();
@@ -172,15 +196,25 @@ public final class Cv10ControllerReader {
         Cv10SimulationSettings.writeHandPoseSettings(simulation, address, values);
         Cv10SimulationCalibration.Orientation head = Cv10SimulationSettings.head;
         int linkGeneration = launcherInput.connectionGeneration;
-        int homeGeneration = launcherInput.recenterGeneration;
+        long sharedCenter = Cv10PhoneControllerService.sharedCenterRequestTime();
+        if (sharedCenter != handledSharedCenter) {
+            handledSharedCenter = sharedCenter;
+            if (System.nanoTime() - sharedCenter < REPORT_TIMEOUT_NS) ++sharedCenterGeneration;
+        }
+        int homeGeneration = launcherInput.recenterGeneration + sharedCenterGeneration;
         // Low 16 bits round-trip exactly in the JNI float report, including on long-running devices.
         values[13] = linkGeneration & 0xffff;
         values[14] = homeGeneration & 0xffff;
         values[15] = report.battery;
-        values[16] = suppressTrigger ? (report.buttons & ~Cv10ControllerReport.TRIGGER) : report.buttons;
+        values[16] = suppressTrigger ? (buttons & ~Cv10ControllerReport.TRIGGER) : buttons;
         values[17] = report.touchX;
         values[18] = report.touchY;
         values[19] = mode;
+        if (values.length >= 23) {
+            values[20] = mapping.buttons(suppressTrigger);
+            values[21] = Cv10PhoneControllerService.extraButtons(mode != Cv10ControllerRoles.SWAPPED);
+            values[22] = mapping.curve();
+        }
         if (Log.isLoggable("Cv10Cf20Gyro", Log.DEBUG) && lastGyroLog != sample.arrivalNs) {
             lastGyroLog = sample.arrivalNs;
             Log.d("Cv10Cf20Gyro", "ns=" + sample.arrivalNs + " q=" + report.x + "," + report.y + "," +

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_map_title">CF20 按键映射</string>
+    <string name="cv10_map_touch">触摸板按下</string>
+    <string name="cv10_map_trigger">扳机</string>
+    <string name="cv10_map_back">返回</string>
+    <string name="cv10_map_volume_up">音量 +</string>
+    <string name="cv10_map_volume_down">音量 −</string>
+    <string name="cv10_map_home">主页</string>
+    <string name="cv10_map_disabled">停用</string>
+    <string name="cv10_map_stick_click">摇杆按下</string>
+    <string name="cv10_map_a">A（右手）</string>
+    <string name="cv10_map_b">B（右手）</string>
+    <string name="cv10_map_x">X（左手）</string>
+    <string name="cv10_map_y">Y（左手）</string>
+    <string name="cv10_map_grip">按住握持</string>
+    <string name="cv10_map_grip_toggle">握持切换／长按握持</string>
+    <string name="cv10_map_menu">菜单（左手）</string>
+    <string name="cv10_map_curve">摇杆响应曲线</string>
+    <string name="cv10_map_linear">线性</string>
+    <string name="cv10_map_soft">中心更细腻</string>
+    <string name="cv10_map_fast">中心更灵敏</string>
+    <string name="cv10_map_reset">恢复默认</string>
+    <string name="cv10_volume_service">Monado CV10 手机音量键</string>
+    <string name="cv10_volume_service_description">仅在 Monado CV10 手机控制器启用时映射音量键。</string>
+</resources>

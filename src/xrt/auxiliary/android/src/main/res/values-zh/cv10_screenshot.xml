@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_capture_unavailable">当前没有可截图的 CV10 画面</string>
+    <string name="cv10_capture_saved">已保存 CV10 截图</string>
+    <string name="cv10_capture_failed">无法保存 CV10 截图</string>
+</resources>

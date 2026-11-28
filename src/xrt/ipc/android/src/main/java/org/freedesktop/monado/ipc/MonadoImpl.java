@@ -113,7 +113,7 @@ public class MonadoImpl extends IMonado.Stub {
         connect(fd);
         if (!org.freedesktop.monado.auxiliary.Cv10ControllerRoles.enabled(context)) return null;
         int pid = Binder.getCallingPid();
-        return new Cv10PhonePadConnection(clientLife, phonePadHost, () -> nativePrimarySession(pid));
+        return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> nativePrimarySession(pid));
     }
 
     private static native boolean nativePrimarySession(int pid);

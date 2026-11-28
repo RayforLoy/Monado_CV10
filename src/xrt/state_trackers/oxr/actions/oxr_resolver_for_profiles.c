@@ -16,7 +16,6 @@
 #include "oxr_suggested_profile.h"
 
 #include "../oxr_logger.h"
-#include "../oxr_objects.h"
 
 
 /*
@@ -76,14 +75,14 @@ static bool
 try_resolve_with_device_name(struct oxr_sink_logger *slog,
                              const struct oxr_binding_registry *registry,
                              const struct oxr_suggested_profile_array *suggested_profiles,
-                             const struct xrt_io_cache_device *dev,
+                             enum xrt_device_name target_device_name,
                              XrPath subaction_path,
                              enum xrt_device_name device_name,
                              struct oxr_profile_resolver_info *info)
 {
 	struct oxr_suggested_profile *profile = NULL;
-	assert(dev != NULL);
-	assert(dev->name != device_name);
+	assert(target_device_name != XRT_DEVICE_INVALID);
+	assert(target_device_name != device_name);
 	assert(device_name != XRT_DEVICE_INVALID);
 
 	// First can we try to find the profile by the requested device name?
@@ -102,7 +101,7 @@ try_resolve_with_device_name(struct oxr_sink_logger *slog,
 	found = oxr_binding_registry_find_rebinding_from_source_for_device( //
 	    registry,                                                       //
 	    profile->path,                                                  //
-	    dev->name,                                                      //
+	    target_device_name,                                             //
 	    subaction_path,                                                 //
 	    &rebinding_profile);                                            //
 	if (found) {
@@ -120,52 +119,40 @@ try_resolve_with_device_name(struct oxr_sink_logger *slog,
 }
 
 static bool
-try_resolve_with_xdev(struct oxr_sink_logger *slog,
-                      const struct oxr_binding_registry *registry,
-                      const struct oxr_suggested_profile_array *suggested_profiles,
-                      const struct xrt_io_cache_device *dev,
-                      XrPath subaction_path,
-                      struct oxr_profile_resolver_info *info)
+try_resolve_native_profile(struct oxr_sink_logger *slog,
+                           const struct oxr_binding_registry *registry,
+                           const struct oxr_suggested_profile_array *suggested_profiles,
+                           enum xrt_device_name device_name,
+                           XrPath subaction_path,
+                           struct oxr_profile_resolver_info *info)
 {
 	struct oxr_suggested_profile *profile = NULL;
-
-	// First can we try to find the profile by the requested dev->name?
-	bool found = oxr_suggested_profile_array_find_by_device_name(suggested_profiles, registry, dev->name,
-	                                                             subaction_path, &profile);
-
-	// If the profile is found and the device name matches, use the profile.
-	if (found) {
-		fill_binding_profiles( //
-		    slog,              //
-		    registry,          //
-		    profile,           // oxr_suggested_profile
-		    NULL,              // oxr_rebinding_profile
-		    info);             //
-		log_resolver_info(slog, info);
-		return true;
+	if (!oxr_suggested_profile_array_find_by_device_name(suggested_profiles, registry, device_name, subaction_path,
+	                                                     &profile)) {
+		return false;
 	}
+	fill_binding_profiles(slog, registry, profile, NULL, info);
+	log_resolver_info(slog, info);
+	return true;
+}
 
-	// Can we find a rebinding profile for the requested device name?
+static bool
+try_resolve_device_rebinding(struct oxr_sink_logger *slog,
+                             const struct oxr_binding_registry *registry,
+                             const struct oxr_suggested_profile_array *suggested_profiles,
+                             enum xrt_device_name device_name,
+                             XrPath subaction_path,
+                             struct oxr_profile_resolver_info *info)
+{
+	struct oxr_suggested_profile *profile = NULL;
 	const struct oxr_rebinding_profile *rebinding_profile = NULL;
-	found = oxr_suggested_profile_array_find_rebinding_for_device_name( //
-	    suggested_profiles,                                             //
-	    registry,                                                       //
-	    dev->name,                                                      //
-	    subaction_path,                                                 //
-	    &profile,                                                       //
-	    &rebinding_profile);                                            //
-	if (found) {
-		fill_binding_profiles( //
-		    slog,              //
-		    registry,          //
-		    profile,           // oxr_suggested_profile
-		    rebinding_profile, // oxr_rebinding_profile
-		    info);             //
-		log_resolver_info(slog, info);
-		return true;
+	if (!oxr_suggested_profile_array_find_rebinding_for_device_name(suggested_profiles, registry, device_name,
+	                                                                subaction_path, &profile, &rebinding_profile)) {
+		return false;
 	}
-
-	return false;
+	fill_binding_profiles(slog, registry, profile, rebinding_profile, info);
+	log_resolver_info(slog, info);
+	return true;
 }
 
 
@@ -194,39 +181,52 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 
 	U_ZERO(info);
 
+	const bool cv10_phone = dev->name == XRT_DEVICE_CV10_PHONE;
+	const bool cv10 = cv10_phone || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER;
+
 	// We are overriding the device name with a different one.
 	if (override_device_name != XRT_DEVICE_INVALID && override_device_name != dev->name) {
 		oxr_slog(slog, "\n\t\t\toverride: %s", u_str_xrt_device_name(override_device_name));
-		if (try_resolve_with_device_name(slog, registry, suggested_profiles, dev, subaction_path,
+		const bool native_override = cv10 &&
+		    (override_device_name == XRT_DEVICE_TOUCH_CONTROLLER ||
+		     override_device_name == XRT_DEVICE_SIMPLE_CONTROLLER ||
+		     (cv10_phone && (override_device_name == XRT_DEVICE_HUAWEI_CONTROLLER ||
+		                     override_device_name == XRT_DEVICE_DAYDREAM)));
+		if ((native_override &&
+		     try_resolve_native_profile(slog, registry, suggested_profiles, override_device_name, subaction_path, info)) ||
+		    try_resolve_with_device_name(slog, registry, suggested_profiles, dev->name, subaction_path,
 		                                 override_device_name, info)) {
 			return;
 		}
 		oxr_slog(slog, "\n\t\t\t\tOverride failed");
 	}
 
-	if (try_resolve_with_xdev(slog, registry, suggested_profiles, dev, subaction_path, info)) {
+	if (try_resolve_native_profile(slog, registry, suggested_profiles, dev->name, subaction_path, info)) {
 		return;
 	}
 
-	// The CV10 phone implements the standard Daydream touchpad in addition to native simple inputs.
-	if (dev->name == XRT_DEVICE_CV10_PHONE) {
-		struct oxr_suggested_profile *pad = NULL;
-		if (oxr_suggested_profile_array_find_by_device_name(suggested_profiles, registry, XRT_DEVICE_DAYDREAM,
-		                                                    subaction_path, &pad)) {
-			fill_binding_profiles(slog, registry, pad, NULL, info);
-			return;
-		}
+	// The phone directly implements the Huawei and Daydream input profiles.
+	if (cv10_phone && (try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_HUAWEI_CONTROLLER,
+	                                              subaction_path, info) ||
+	                   try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_DAYDREAM,
+	                                              subaction_path, info))) {
+		return;
 	}
 
-	// The CF20 also implements the pre-existing simple-controller inputs. In particular,
-	// select combines trigger and trackpad click, which cannot be expressed by one rebind.
-	if (dev->name == XRT_DEVICE_HUAWEI_CONTROLLER || dev->name == XRT_DEVICE_CV10_PHONE) {
-		struct oxr_suggested_profile *simple = NULL;
-		if (oxr_suggested_profile_array_find_by_device_name(suggested_profiles, registry, XRT_DEVICE_SIMPLE_CONTROLLER,
-		                                                     subaction_path, &simple)) {
-			fill_binding_profiles(slog, registry, simple, NULL, info);
-			return;
-		}
+	// Prefer the CV10 controllers' native Simple poses and actions to compatibility rebindings.
+	if (cv10 &&
+	    try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_SIMPLE_CONTROLLER, subaction_path,
+	                               info)) {
+		return;
+	}
+
+	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
+	                                        subaction_path, info)) {
+		return;
+	}
+
+	if (try_resolve_device_rebinding(slog, registry, suggested_profiles, dev->name, subaction_path, info)) {
+		return;
 	}
 
 	oxr_slog(slog, "\n\t\tNo rebinding or fallback for suggested profile.");

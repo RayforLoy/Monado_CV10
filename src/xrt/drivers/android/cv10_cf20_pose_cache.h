@@ -12,6 +12,8 @@ struct cv10_hand_pose
 	struct xrt_space_relation grip;
 	// The phone has a calibrated ray independent of the physical chassis orientation.
 	struct xrt_quat aim_orientation;
+	struct xrt_vec3 aim_angular_velocity;
+	bool aim_velocity_valid;
 };
 
 struct cv10_cf20_pose_cache

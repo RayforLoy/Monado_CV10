@@ -1,35 +1,54 @@
 // SPDX-License-Identifier: BSL-1.0
 package org.freedesktop.monado.ipc;
 
+import android.content.Context;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.RemoteException;
 import java.util.function.BooleanSupplier;
+import org.freedesktop.monado.auxiliary.Cv10ControllerActions;
+import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
 import org.freedesktop.monado.auxiliary.Cv10PhonePadHost;
+import org.freedesktop.monado.auxiliary.MonadoView;
 
 /** The capability belongs to one accepted XR connection. No exported touch receivers. */
 final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder.DeathRecipient {
     private final int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
     private final IBinder life;
+    private final Context context;
     private final Cv10PhonePadHost host;
     private final BooleanSupplier foreground;
-    private boolean closed, visible;
+    private final Cv10PhonePadOverlay overlay;
+    private boolean closed, visible, suspended;
+    private int portraitRotation;
 
-    Cv10PhonePadConnection(IBinder life, Cv10PhonePadHost host, BooleanSupplier foreground) throws RemoteException {
+    Cv10PhonePadConnection(Context context, IBinder life, Cv10PhonePadHost host,
+                            BooleanSupplier foreground) throws RemoteException {
         this.life = life;
+        this.context = context;
         this.host = host;
         this.foreground = foreground;
+        this.overlay = new Cv10PhonePadOverlay(context, host, this, this::hidePad,
+                this::setPadSuspended, this::padSuspended, this::capturePad);
         life.linkToDeath(this, 0);
     }
     private boolean allowed() {
         return !closed && Binder.getCallingUid() == uid && Binder.getCallingPid() == pid;
     }
-    @Override public synchronized boolean activate(int rotation) {
-        visible = allowed() && foreground.getAsBoolean() && host.activate(this, rotation);
-        return visible;
+    @Override public boolean activate(int rotation) {
+        return activateForWindow(rotation, false) == DECOR;
+    }
+
+    @Override public synchronized int activateForWindow(int rotation, boolean preferOverlay) {
+        if (!allowed() || !foreground.getAsBoolean()) return INACTIVE;
+        if (!suspended && !host.activate(this, rotation)) return INACTIVE;
+        visible = true;
+        portraitRotation = rotation;
+        if (preferOverlay && overlay.show()) return OVERLAY;
+        return DECOR;
     }
     @Override public synchronized void buttons(int buttons) {
-        if (allowed() && visible) host.buttons(this, buttons & 3);
+        if (allowed() && visible) host.buttons(this, buttons & Cv10ControllerActions.WIRE_MASK);
     }
     @Override public synchronized void touch(boolean active, float x, float y) {
         if (allowed() && visible && Float.isFinite(x) && Float.isFinite(y)) {
@@ -39,8 +58,44 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     @Override public synchronized void recenter() {
         if (allowed() && visible) host.recenter(this);
     }
+
+    @Override public synchronized void screenshot() {
+        if (allowed()) capturePad();
+    }
+
+    private synchronized void capturePad() {
+        if (!closed && visible && !suspended && foreground.getAsBoolean()) {
+            MonadoView.captureCv10Screenshot(context);
+        }
+    }
+
+    @Override public synchronized int[] getLayout() {
+        return allowed() && visible ? Cv10PhonePadLayout.read(context, Cv10ControllerRoles.phoneIsRight(context)).toWire() : null;
+    }
+    @Override public synchronized void setVolume(float fraction) {
+        if (allowed() && visible && Float.isFinite(fraction)) host.setVolume(this, fraction);
+    }
+    @Override public synchronized boolean setSuspended(boolean value) {
+        return allowed() && setPadSuspended(value);
+    }
+
+    @Override public synchronized boolean isSuspended() {
+        return allowed() && suspended;
+    }
+
+    private synchronized boolean padSuspended() { return suspended; }
+
+    private synchronized boolean setPadSuspended(boolean value) {
+        if (closed || !visible || !foreground.getAsBoolean()) return false;
+        if (suspended == value) return true;
+        if (value) host.release(this);
+        else if (!host.activate(this, portraitRotation)) return false;
+        suspended = value;
+        return true;
+    }
+
     @Override public synchronized void hide() {
-        if (allowed()) { visible = false; host.release(this); }
+        if (allowed()) hidePad();
     }
     @Override public synchronized void close() {
         if (!allowed()) return;
@@ -49,7 +104,12 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     }
     @Override public synchronized void binderDied() {
         closed = true;
+        hidePad();
+    }
+
+    private synchronized void hidePad() {
         visible = false;
+        overlay.hide();
         host.release(this);
     }
 }

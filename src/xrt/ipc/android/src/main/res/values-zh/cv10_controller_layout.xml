@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv10_pad_screenshot">截图</string>
+    <string name="cv10_pad_home">主页</string>
+    <string name="cv10_pad_a">A · 右</string>
+    <string name="cv10_pad_b">B · 右</string>
+    <string name="cv10_pad_x">X · 左</string>
+    <string name="cv10_pad_y">Y · 左</string>
+    <string name="cv10_pad_grip_r">握持 · 右</string>
+    <string name="cv10_pad_grip_l">握持 · 左</string>
+    <string name="cv10_pad_latch_r">握持切换 · 右</string>
+    <string name="cv10_pad_latch_l">握持切换 · 左</string>
+    <string name="cv10_pad_system_volume">系统音量</string>
+    <string name="cv10_pad_volume_gestures">双击拖动调音量 · 上拖停 2 秒回正</string>
+    <string name="cv10_pad_right">右手布局</string>
+    <string name="cv10_pad_left">左手布局</string>
+    <string name="cv10_pad_controls">控件</string>
+    <string name="cv10_pad_volume_keys">音量键</string>
+    <string name="cv10_pad_volume_up">音量 +</string>
+    <string name="cv10_pad_volume_down">音量 −</string>
+    <string name="cv10_pad_volume_access">启用按键映射</string>
+    <string name="cv10_pad_close_swipe">← 关闭</string>
+    <string name="cv10_pad_reopen">双击屏幕中央开启手机手柄</string>
+</resources>

@@ -130,7 +130,7 @@ Fold7 的 CV10 IMU 通过 ADB 回环将实时样本送到隔离的 Android 16 �
 
 CV10 驱动使用 P40 Pro+ 原厂运行时实测的双眼投影参数。每眼水平和垂直投影视场均为 95°。左右眼的 RGB 径向畸变分别应用，并保留实测的逐眼光心偏移。用 P40 Pro+ 上原厂运行时提交给 GPU 的 2,178 个网格顶点核对，Monado 的归一化 UV 单轴最大误差约为 0.0000092。95° 是运行时投影参数，镜片实际可见范围仍需单独测量。[采集、对照和 Fold7 验证](history/fold7-oem-optics.md)
 
-在 **更多选项 → CV10 软件瞳距** 可将 OpenXR 的左右眼位间距设为 55–71 毫米，默认 63 毫米。Fold7 上在同一个 OpenXR 会话内调节并恢复默认后，`xrLocateViews` 实测为 63.000 → 68.000 → 63.000 毫米。[眼位实测](history/fold7-oem-optics.md#fold7-软件瞳距)
+在 **更多选项 → CV10 软件瞳距** 可将 OpenXR 的左右眼位间距设为 55–80 毫米，默认 63 毫米。其中 72–80 毫米超出华为公布的镜片瞳距自适应范围。Fold7 上在同一个 OpenXR 会话内调节并恢复默认后，`xrLocateViews` 实测为 63.000 → 68.000 → 63.000 毫米。[眼位实测](history/fold7-oem-optics.md#fold7-软件瞳距) · [华为 VR Glass 瞳距规格](https://consumer.huawei.com/cn/support/content/zh-cn00776800/)
 
 ## 渲染质量
 

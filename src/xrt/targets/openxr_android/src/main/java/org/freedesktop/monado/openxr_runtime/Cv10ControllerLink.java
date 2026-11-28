@@ -359,7 +359,17 @@ final class Cv10ControllerLink implements AutoCloseable {
                 fastRetries = 0;
                 Log.i(TAG, "CF20 streaming [" + setupTimings + "]");
                 ready = true;
+                try {
+                    if (!source.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)) {
+                        Log.d(TAG, "CF20 low-latency connection priority was not queued");
+                    }
+                } catch (SecurityException ignored) {
+                    // Orientation and buttons still work at the connected interval.
+                }
                 if (listener != null) listener.onReady(true);
+            }
+            if (Log.isLoggable("Cv10Cf20Arrival", Log.DEBUG)) {
+                Log.d("Cv10Cf20Arrival", "report=" + inputCount + " arrivalNs=" + sample.arrivalNs);
             }
             if (listener != null) listener.onInput(sample);
             latestInput = sample;

@@ -24,6 +24,7 @@ import org.freedesktop.monado.android_common.AboutMenuProvider
 import org.freedesktop.monado.auxiliary.Cv10ExternalAppCompatibility
 import org.freedesktop.monado.auxiliary.Cv10IpdSettings
 import org.freedesktop.monado.auxiliary.ScannerProvider
+import org.freedesktop.monado.ipc.Cv10PhonePadLayoutActivity
 
 /** An about menu that has a QR code scanner to set up Cardboard parameters. */
 class AboutMenuWithCardboard @Inject constructor(private val scanner: ScannerProvider) :
@@ -35,6 +36,8 @@ class AboutMenuWithCardboard @Inject constructor(private val scanner: ScannerPro
         menu.findItem(R.id.qrscan).icon = scanner.getIcon()
         menu.findItem(R.id.cv10_app_launcher).isVisible = !BuildConfig.inProcess
         menu.findItem(R.id.cv10_controller).isVisible = !BuildConfig.inProcess
+        menu.findItem(R.id.cv10_phone_pad_layout).isVisible = !BuildConfig.inProcess
+        menu.findItem(R.id.cv10_cf20_mapping).isVisible = !BuildConfig.inProcess
         menu.findItem(R.id.cv10_ipd).isVisible = !BuildConfig.inProcess
         menu.findItem(R.id.cv10_render_quality).isVisible = !BuildConfig.inProcess
         menu.findItem(R.id.cv10_external_compatibility).apply {
@@ -47,6 +50,14 @@ class AboutMenuWithCardboard @Inject constructor(private val scanner: ScannerPro
     override fun onOptionsItemSelected(context: Context, item: MenuItem): Boolean {
         if (item.itemId == R.id.cv10_controller) {
             context.startActivity(Intent(context, Cv10ControllerActivity::class.java))
+            return true
+        }
+        if (item.itemId == R.id.cv10_phone_pad_layout && context is Activity) {
+            context.startActivity(Intent(context, Cv10PhonePadLayoutActivity::class.java))
+            return true
+        }
+        if (item.itemId == R.id.cv10_cf20_mapping && context is Activity) {
+            Cv10Cf20Mapping.edit(context)
             return true
         }
         if (item.itemId == R.id.cv10_app_launcher) {
