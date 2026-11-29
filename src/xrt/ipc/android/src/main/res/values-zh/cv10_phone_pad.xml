@@ -1,8 +1,8 @@
 <resources>
     <string name="cv10_pad_title">手机手柄</string>
-    <string name="cv10_pad_hint">移动手机，瞄准头显里的目标。</string>
-    <string name="cv10_pad_tap">摇杆触控区\n拖动移动 · 双击按下</string>
-    <string name="cv10_pad_accessibility">摇杆触控区，拖动移动，双击按下，第二下按住后可带按压拖动</string>
+    <string name="cv10_pad_hint">移动手机瞄准。按住触控区，拖动摇杆。</string>
+    <string name="cv10_pad_touch_zone">浮动摇杆触控区</string>
+    <string name="cv10_pad_accessibility">浮动摇杆触控区。落指处为圆心，拖动移动，双击按下。</string>
     <string name="cv10_pad_trigger">扳机</string>
     <string name="cv10_pad_stick_click">摇杆按下</string>
     <string name="cv10_pad_menu">菜单</string>

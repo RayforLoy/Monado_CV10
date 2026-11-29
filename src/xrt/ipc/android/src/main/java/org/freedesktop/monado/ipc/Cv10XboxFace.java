@@ -16,21 +16,27 @@ final class Cv10XboxFace extends LinearLayout {
     interface Sink { void report(int[] state); }
     private final int[] state = new int[7];
     private final Sink sink;
-    private final Stick left, right;
+    private final Cv10PhoneTouchpad left, right;
+    private final LinearLayout controls;
+    private int stickClicks;
     Cv10XboxFace(Context c, Context strings, Sink sink, Runnable menu) {
         super(c); this.sink=sink;
         setOrientation(VERTICAL); setGravity(Gravity.CENTER);
         int pad=Cv10PhonePadSkin.dp(this,8);
         setPadding(pad,pad,pad,pad);
         setBackground(Cv10PhonePadSkin.shell(this,0xff25303a,28));
-        LinearLayout shoulders=row(), controls=row(), center=row();
+        LinearLayout shoulders = row(), center = row();
+        controls = row();
+        controls.setMotionEventSplittingEnabled(true);
+        setMotionEventSplittingEnabled(true);
+        setWillNotDraw(false);
         key(shoulders,"LT",0,5); key(shoulders,"LB",256,0);
         Button options=button(shoulders,strings.getString(R.string.pad_hold));
         options.setOnLongClickListener(v->{ menu.run(); return true; });
         options.setOnClickListener(v->{ if (v.isAccessibilityFocused() || !v.isInTouchMode()) menu.run(); });
         key(shoulders,"RB",512,0); key(shoulders,"RT",0,6);
-        left = new Stick(c,1,strings.getString(R.string.pad_left));
-        right = new Stick(c,3,strings.getString(R.string.pad_right));
+        left = stick(c, strings.getString(R.string.pad_left), 1, 64);
+        right = stick(c, strings.getString(R.string.pad_right), 3, 128);
         LayoutParams high = new LayoutParams(0,-1,1);
         LayoutParams low = new LayoutParams(0,-1,1);
         high.bottomMargin = low.topMargin = Cv10PhonePadSkin.dp(this,24);
@@ -81,12 +87,15 @@ final class Cv10XboxFace extends LinearLayout {
     }
     private void send() {
         int[] report = state.clone();
-        if (left.clicked) report[0] |= 64;
-        if (right.clicked) report[0] |= 128;
+        report[0] |= stickClicks;
         sink.report(report);
     }
     void neutral() {
-        Arrays.fill(state,0); left.reset(); right.reset(); send();
+        Arrays.fill(state, 0);
+        stickClicks = 0;
+        left.cancelTouch();
+        right.cancelTouch();
+        send();
     }
     private void press(int bit,int axis,boolean down,int magnitude) {
         if (axis!=0) state[axis]=down ? magnitude : 0;
@@ -115,59 +124,22 @@ final class Cv10XboxFace extends LinearLayout {
             press(bit,axis,true,255); v.postDelayed(()->press(bit,axis,false,0),65);
         } });
     }
-    private final class Stick extends View {
-        final Cv10StickSkin skin = new Cv10StickSkin(this);
-        final int index;
-        final android.view.ViewConfiguration config;
-        int pointer = -1;
-        float downX,downY,lastX,lastY;
-        long lastTap = -1;
-        boolean clicked, tapCandidate;
-        Stick(Context c,int index,String description) {
-            super(c); this.index=index; config=android.view.ViewConfiguration.get(c);
-            setContentDescription(description); setFocusable(true);
-        }
-        void reset() {
-            pointer=-1; clicked=false; tapCandidate=false; lastTap=-1;
-            skin.release();
-        }
-        float radius() { return Math.min(Cv10PhonePadSkin.dp(this,72),Math.min(getWidth(),getHeight())*.44f); }
-        @Override protected void onDraw(Canvas canvas) {
-            skin.draw(canvas,getWidth()/2f,getHeight()/2f,radius());
-        }
-        private void move(float px,float py) {
-            float r=Math.max(1,radius()), x=(px-getWidth()/2f)/r, y=(getHeight()/2f-py)/r;
-            float length=Math.max(1,(float)Math.hypot(x,y));
-            x/=length; y/=length;
-            skin.move(x,y,clicked);
-            state[index]=Math.round(x*32767); state[index+1]=Math.round(y*32767);
-            if (Math.hypot(px-downX,py-downY)>config.getScaledTouchSlop()) tapCandidate=false;
-            send();
-        }
-        @Override public boolean onTouchEvent(MotionEvent e) {
-            int action=e.getActionMasked();
-            if (action==MotionEvent.ACTION_DOWN) {
-                pointer=e.getPointerId(0); downX=e.getX(); downY=e.getY();
-                clicked=lastTap>=0 && e.getEventTime()-lastTap<=android.view.ViewConfiguration.getDoubleTapTimeout()
-                        && Math.hypot(downX-lastX,downY-lastY)<=config.getScaledDoubleTapSlop();
-                lastTap=-1; tapCandidate=!clicked;
-                if (clicked) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-                move(downX,downY);
-            } else if (action==MotionEvent.ACTION_MOVE) {
-                int i=e.findPointerIndex(pointer);
-                if (i>=0) move(e.getX(i),e.getY(i));
-            } else if (action==MotionEvent.ACTION_POINTER_DOWN) {
-                tapCandidate=false;
-            } else if (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP ||
-                    action==MotionEvent.ACTION_POINTER_UP && e.getPointerId(e.getActionIndex())==pointer) {
-                boolean tap=action==MotionEvent.ACTION_UP && tapCandidate &&
-                        e.getEventTime()-e.getDownTime()<android.view.ViewConfiguration.getLongPressTimeout() &&
-                        Math.hypot(e.getX()-downX,e.getY()-downY)<=config.getScaledTouchSlop();
-                reset();
-                if (tap) { lastTap=e.getEventTime(); lastX=downX; lastY=downY; }
-                state[index]=0; state[index+1]=0; send();
-            }
-            return true;
-        }
+    private Cv10PhoneTouchpad stick(Context context, String label, int axis, int clickBit) {
+        Cv10PhoneTouchpad stick = new Cv10PhoneTouchpad(context, label, .44f, 72, false,
+                (active, x, y, clicked, transition) -> {
+                    state[axis] = Math.round(x * 32767);
+                    state[axis + 1] = Math.round(y * 32767);
+                    if (clicked) stickClicks |= clickBit;
+                    else stickClicks &= ~clickBit;
+                    send();
+                });
+        stick.setDrawingLayer(this);
+        return stick;
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        left.drawStick(canvas, controls.getLeft() + left.getLeft(), controls.getTop() + left.getTop());
+        right.drawStick(canvas, controls.getLeft() + right.getLeft(), controls.getTop() + right.getTop());
     }
 }

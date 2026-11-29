@@ -2,6 +2,7 @@
 package org.freedesktop.monado.ipc;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.os.Build;
 import android.util.TypedValue;
@@ -11,6 +12,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -102,17 +104,21 @@ final class Cv10PhonePadView extends FrameLayout {
         TextView hint = new TextView(context);
         hint.setText(label(R.string.cv10_pad_hint));
         hint.setTextColor(Cv10PhonePadSkin.HINT); hint.setGravity(Gravity.CENTER); hint.setTextSize(15);
-        Cv10PhoneTouchpad select = new Cv10PhoneTouchpad(context, label(R.string.cv10_pad_tap),
-                label(R.string.cv10_pad_accessibility), new Cv10PhoneTouchpad.Input() {
-                    @Override public void touch(boolean active, float x, float y, boolean edge) {
-                        input.touch(active, x, y, edge);
-                    }
-                    @Override public void click(boolean pressed) {
-                        padGestureHeld = pressed;
+        Cv10PhoneTouchpad select = new Cv10PhoneTouchpad(context, label(R.string.cv10_pad_accessibility),
+                .32f, 0, true, (active, x, y, clicked, transition) -> {
+                    if (active) input.touch(true, x, y, transition);
+                    if (padGestureHeld != clicked) {
+                        padGestureHeld = clicked;
                         input.button(ICv10PhonePad.PAD_CLICK, padGestureHeld || padButtonHeld);
                     }
+                    if (!active) input.touch(false, x, y, transition);
                 });
-        select.setAutoSizeTextTypeUniformWithConfiguration(11, 19, 1, TypedValue.COMPLEX_UNIT_SP);
+        select.setOnClickListener(v -> {
+            if (!padGestureHeld && !padButtonHeld) {
+                input.button(ICv10PhonePad.PAD_CLICK, true);
+                input.button(ICv10PhonePad.PAD_CLICK, false);
+            }
+        });
         View[] controls = new View[CONTROL_COUNT];
         controls[JOYSTICK] = select;
         controls[CENTER] = new View(context);
@@ -149,7 +155,10 @@ final class Cv10PhonePadView extends FrameLayout {
 
     private void cancelControls() {
         MotionEvent cancel = MotionEvent.obtain(0,0,MotionEvent.ACTION_CANCEL,0,0,0);
-        if (mode == 0) face.dispatchTouchEvent(cancel);
+        if (mode == 0) {
+            face.dispatchTouchEvent(cancel);
+            face.stick.cancelTouch();
+        }
         else { xbox.dispatchTouchEvent(cancel); xbox.neutral(); }
         cancel.recycle();
     }
@@ -252,11 +261,15 @@ final class Cv10PhonePadView extends FrameLayout {
         xbox.setRotation(w<h ? 90 : 0); xbox.setTranslationX(w<h ? w : 0);
         face.layout(0,0,Math.min(w,h),Math.max(w,h));
         face.setPivotX(0); face.setPivotY(0);
-        int rotation = getDisplay() == null ? 0 : getDisplay().getRotation();
-        int degrees = w<=h ? 0 : (rotation==Surface.ROTATION_270 ? 90 : -90);
+        int degrees = portraitRotation(w, h);
         face.setRotation(degrees);
         face.setTranslationX(degrees==90 ? w : 0);
         face.setTranslationY(degrees==-90 ? h : 0);
+    }
+
+    private int portraitRotation(int width, int height) {
+        int rotation = getDisplay() == null ? Surface.ROTATION_0 : getDisplay().getRotation();
+        return width <= height ? 0 : rotation == Surface.ROTATION_270 ? 90 : -90;
     }
 
     private static int exact(int size) { return MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY); }
@@ -264,6 +277,7 @@ final class Cv10PhonePadView extends FrameLayout {
     private final class Face extends ViewGroup {
         private Cv10PhonePadLayout layout;
         private final TextView title, hint;
+        private final Cv10PhoneTouchpad stick;
         private final View[] controls;
         private final Rect area = new Rect();
         private final Rect[] bounds = new Rect[Cv10PhonePadLayout.CONTROL_COUNT];
@@ -274,6 +288,9 @@ final class Cv10PhonePadView extends FrameLayout {
             this.title = title;
             this.hint = hint;
             this.controls = controls;
+            stick = (Cv10PhoneTouchpad) controls[JOYSTICK];
+            stick.setDrawingLayer(this);
+            setWillNotDraw(false);
             addView(title);
             addView(hint);
             for (int i = 0; i < controls.length; i++) {
@@ -283,10 +300,31 @@ final class Cv10PhonePadView extends FrameLayout {
             updateVisibility();
         }
 
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            stick.drawStick(canvas, stick.getLeft(), stick.getTop());
+        }
+
         void updateVisibility() {
             for (int i = 0; i < controls.length; i++) {
                 controls[i].setVisibility(i == VOLUME || layout.enabled(i) ? VISIBLE : GONE);
             }
+        }
+
+        private int bottomClearance(boolean triggerEnabled) {
+            if (triggerEnabled) return dp(26);
+            int clearance = dp(64);
+            if (Build.VERSION.SDK_INT >= 29) {
+                WindowInsets insets = getRootWindowInsets();
+                if (insets != null) {
+                    android.graphics.Insets gestures = insets.getMandatorySystemGestureInsets();
+                    int rotation = portraitRotation(Cv10PhonePadView.this.getMeasuredWidth(),
+                            Cv10PhonePadView.this.getMeasuredHeight());
+                    int edge = rotation == 0 ? gestures.bottom : rotation == 90 ? gestures.left : gestures.right;
+                    clearance = Math.max(clearance, edge + dp(24));
+                }
+            }
+            return clearance;
         }
 
         @Override protected void onMeasure(int width, int height) {
@@ -300,12 +338,14 @@ final class Cv10PhonePadView extends FrameLayout {
 
             int top = Math.min(h, dp(46) + title.getMeasuredHeight() + hint.getMeasuredHeight());
             area.set(0, top, w, h);
-            int bottom = Math.max(top, h - dp(26));
+            boolean triggerEnabled = layout.enabled(TRIGGER);
+            int bottom = Math.max(top, h - bottomClearance(triggerEnabled));
             int available = bottom - top;
             int row = Math.min(dp(layout.buttonHeight()), available / 8);
             int volumeTop = bottom - row;
             int rowsTop = volumeTop - 3 * row;
-            int triggerHeight = Math.min(dp(layout.triggerHeight()), Math.max(0, available / 3));
+            int triggerHeight = triggerEnabled
+                    ? Math.min(dp(layout.triggerHeight()), Math.max(0, available / 3)) : 0;
             int triggerTop = rowsTop - triggerHeight;
             int[] grid = layout.right()
                     ? new int[] {Cv10PhonePadLayout.X, Cv10PhonePadLayout.Y, B, A,
