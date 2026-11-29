@@ -35,6 +35,10 @@
     <string name="cv10_brightness_retry">Retry</string>
     <string name="cv10_brightness_done">Done</string>
     <string name="desk_input">Controllers &amp; input</string>
+    <string name="cv10_pose_settings">CF20 pose processing</string>
+    <string name="cv10_pose_back">Back to controllers &amp; input</string>
+    <string name="cv10_pose_interpolation">300 Hz pose interpolation</string>
+    <string name="cv10_pose_kalman">Kalman filtering</string>
     <string name="desk_extensions">Extensions</string>
     <string name="desk_diagnostics">Diagnostics</string>
     <string name="desk_about">About</string>

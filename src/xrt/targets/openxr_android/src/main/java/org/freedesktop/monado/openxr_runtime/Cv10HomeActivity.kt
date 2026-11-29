@@ -15,6 +15,7 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigationrail.NavigationRailView
@@ -330,7 +331,11 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         if (section == DEVICE) { device(); return }
         displayedStatus = ""
         page.removeAllViews()
-        if (sub != 0) row(if (sub == S.desk_refresh) S.desk_back_display else S.desk_back_settings) { backToGroup() }
+        if (sub != 0) row(when (sub) {
+            S.desk_refresh -> S.desk_back_display
+            S.cv10_pose_settings -> S.cv10_pose_back
+            else -> S.desk_back_settings
+        }) { backToGroup() }
         heading(if (sub != 0) sub else if (section==APPS) S.desk_apps else S.desk_settings)
         if (section == APPS) {
             val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -373,9 +378,26 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 row(org.freedesktop.monado.ipc.R.string.cv10_pad_layout_title) { action(R.id.cv10_phone_pad_layout) }
                 row(S.cv10_controller_title) { action(R.id.cv10_controller) }
                 row(S.cv10_map_title) { action(R.id.cv10_cf20_mapping) }
+                row(S.cv10_pose_settings) { child(S.cv10_pose_settings) }
                 row(S.desk_model) { modelPicker.launch(arrayOf("*/*")) }
                 row(S.desk_allowoverlay) { openOverlaySettings() }
                 row(S.desk_xbridge) { Cv10PcPairing.show(this) }
+            }
+            S.cv10_pose_settings -> {
+                val prefs = Cv10SimulationSettings.preferences(this)
+                listOf(
+                    S.cv10_pose_interpolation to Cv10SimulationSettings.POSE_INTERPOLATION,
+                    S.cv10_pose_kalman to Cv10SimulationSettings.POSE_KALMAN
+                ).forEach { (label, key) ->
+                    page.addView(MaterialSwitch(this).apply {
+                        setText(label)
+                        minHeight = dp(56)
+                        isChecked = prefs.getBoolean(key, false)
+                        setOnCheckedChangeListener { _, checked ->
+                            prefs.edit().putBoolean(key, checked).apply()
+                        }
+                    })
+                }
             }
             S.desk_extensions -> {
                 if (packageManager.getActivityInfo(ComponentName(this,Cv10PocketXrPreviewActivity::class.java),android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS).enabled) {
@@ -397,7 +419,13 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             }
         }
     }
-    private fun backToGroup() { child(if (sub == S.desk_refresh) S.desk_display else 0) }
+    private fun backToGroup() {
+        child(when (sub) {
+            S.desk_refresh -> S.desk_display
+            S.cv10_pose_settings -> S.desk_input
+            else -> 0
+        })
+    }
     override fun onBackPressed() {
         when { sub!=0 -> backToGroup(); section!=DEVICE -> nav.selectedItemId=DEVICE; else -> super.onBackPressed() }
     }

@@ -28,6 +28,7 @@
 // Phone samples: 0..3 calibrated ray, 8..11 physical grip, 14 center epoch, 15 touch, 16/17 XY, 18 pad click.
 // 15..19: raw battery, button mask, trackpad X/Y, role mode; physical CF20 only.
 // 20: mapped actions, 21: other-hand actions, 22: CF20 stick curve or phone secondary hand enabled.
+// 23: CF20 pose-processing options.
 #define CV10_CONTROLLER_REPORT_FLOATS 32
 #define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
@@ -287,7 +288,10 @@ record_pose_timing(struct cv10_controller *d, int64_t pose_ns)
 			        d->perf_clamped == 0 ? 0.0 : d->perf_excess_prediction_ns * 1e-6 / d->perf_clamped);
 		}
 		if (!d->phone) {
-			U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s", d->perf_resampled / window_s);
+			U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s (interpolation %s, Kalman %s)",
+			        d->perf_resampled / window_s,
+			        (d->cf20_pose.options & CV10_CF20_INTERPOLATE) ? "on" : "off",
+			        (d->cf20_pose.options & CV10_CF20_KALMAN) ? "on" : "off");
 		}
 		d->perf_first_ns = pose_ns;
 		d->perf_samples = 0;
@@ -301,7 +305,7 @@ record_pose_timing(struct cv10_controller *d, int64_t pose_ns)
 }
 
 static void
-push_cf20_pose_locked(struct cv10_controller *d, const float *quaternion, int64_t pose_ns)
+push_cf20_pose_locked(struct cv10_controller *d, const float *quaternion, int64_t pose_ns, unsigned options)
 {
 	if (pose_ns <= d->pose_ns) return;
 	struct xrt_space_relation relation = XRT_SPACE_RELATION_ZERO;
@@ -321,11 +325,11 @@ push_cf20_pose_locked(struct cv10_controller *d, const float *quaternion, int64_
 		math_quat_rotate(&alignment, &relation.pose.orientation, &aligned);
 		relation.pose.orientation = aligned;
 	}
-	if (pose_ns - d->pose_ns > CV10_CF20_POSE_RESET_GAP_NS) {
+	if (pose_ns - d->pose_ns > CV10_CF20_POSE_RESET_GAP_NS || d->cf20_pose.options != options) {
 		cv10_cf20_pose_cache_clear(&d->grip_cache);
 	}
 	record_pose_timing(d, pose_ns);
-	unsigned added = cv10_cf20_pose_filter_push(&d->cf20_pose, d->history, &relation, pose_ns);
+	unsigned added = cv10_cf20_pose_filter_push(&d->cf20_pose, d->history, &relation, pose_ns, options);
 	if (d->timing) d->perf_resampled += added;
 	d->pose_ns = pose_ns;
 }
@@ -399,13 +403,14 @@ update_report_with_poses(struct cv10_controller *d,
 		d->report_ns = timestamp;
 		bool valid = !d->buttons_only && values[4] != 0 && report_is_fresh(pose_ns);
 		if (valid && !phone && !d->kit) {
+			const unsigned options = (unsigned)values[23] & (CV10_CF20_INTERPOLATE | CV10_CF20_KALMAN);
 			// Older poses belong to the previous coordinate system when a recenter is observed.
 			if (!reset_pose) {
 				for (size_t i = 0; i < batch_count; ++i) {
-					push_cf20_pose_locked(d, &batch_quaternions[4 * i], batch_times[i]);
+					push_cf20_pose_locked(d, &batch_quaternions[4 * i], batch_times[i], options);
 				}
 			}
-			push_cf20_pose_locked(d, values, pose_ns);
+			push_cf20_pose_locked(d, values, pose_ns, options);
 		} else if (valid && pose_ns > d->pose_ns) {
 			struct xrt_space_relation relation = XRT_SPACE_RELATION_ZERO;
 			relation.pose.orientation = (struct xrt_quat){values[0], values[1], values[2], values[3]};
