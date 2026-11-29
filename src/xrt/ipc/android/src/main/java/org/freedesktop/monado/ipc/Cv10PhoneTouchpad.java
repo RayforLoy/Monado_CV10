@@ -3,147 +3,159 @@ package org.freedesktop.monado.ipc;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewConfiguration;
-import android.widget.TextView;
 
-/** The phone's physical portrait pad, expressed as OpenXR coordinates (right/up positive). */
-final class Cv10PhoneTouchpad extends TextView {
+/** A floating stick whose origin is fixed at the initial touch until that finger lifts. */
+final class Cv10PhoneTouchpad extends View {
     interface Input {
-        void touch(boolean active, float x, float y, boolean transition);
-        void click(boolean pressed);
+        void report(boolean active, float x, float y, boolean clicked, boolean transition);
     }
 
     private final Input input;
-    private final Cv10StickSkin skin = new Cv10StickSkin(this);
+    private final float travelFraction, maxTravel;
+    private final boolean coalesceMoves;
+    private final Cv10StickSkin skin = new Cv10StickSkin();
     private final int slop;
     private final int doubleTapSlop;
-    private int finger = -1;
-    private float downX, downY, x, y;
+    private View drawingLayer;
+    private int pointer = -1;
+    private float originX, originY, axisX, axisY;
     private float tapX, tapY;
     private long lastTap = -1;
     private boolean tapCandidate, moveScheduled, clicked;
+
     private final Runnable sendMove = () -> {
         moveScheduled = false;
-        if (finger != -1) publish(true, false);
+        if (pointer != -1) report(false);
     };
 
-    Cv10PhoneTouchpad(Context context, String label, String description, Input input) {
+    Cv10PhoneTouchpad(Context context, String description, float travelFraction,
+                      int maxTravelDp, boolean coalesceMoves, Input input) {
         super(context);
         this.input = input;
+        this.travelFraction = travelFraction;
+        maxTravel = maxTravelDp == 0 ? Float.POSITIVE_INFINITY : Cv10PhonePadSkin.dp(this, maxTravelDp);
+        this.coalesceMoves = coalesceMoves;
         ViewConfiguration config = ViewConfiguration.get(context);
         slop = config.getScaledTouchSlop();
         doubleTapSlop = config.getScaledDoubleTapSlop();
-        setText("");
         setContentDescription(description);
         setFocusable(true);
-        setTextSize(19);
-        setGravity(Gravity.CENTER);
-        setTextColor(Cv10PhonePadSkin.TEXT);
-        setBackground(Cv10PhonePadSkin.shell(this, 0xff19202a, 21));
-        setClipToOutline(true);
-        // Android accessibility activates the click directly.
-        setOnClickListener(v -> {
-            input.click(true);
-            input.click(false);
-        });
     }
 
-    private int dp(int value) { return Cv10PhonePadSkin.dp(this, value); }
+    // Draw in the controller's coordinate space so the ring can cross a touch zone's edge.
+    void setDrawingLayer(View layer) { drawingLayer = layer; }
 
-    private void publish(boolean active, boolean transition) {
-        float dx = x - downX;
-        float dy = downY - y;
-        float radius = Math.max(1f, Math.min(getWidth(), getHeight()) * 0.32f);
-        float denominator = Math.max(radius, (float) Math.hypot(dx, dy));
-        float nx = dx / denominator;
-        float ny = dy / denominator;
-        if (active) skin.move(nx,ny,clicked); else skin.release();
-        input.touch(active, active ? nx : 0f, active ? ny : 0f, transition);
+    void drawStick(Canvas canvas, int left, int top) {
+        if (pointer == -1 || getVisibility() != VISIBLE) return;
+        float radius = Math.min(Cv10PhonePadSkin.dp(this, 72), Math.min(getWidth(), getHeight()) * .44f);
+        skin.draw(canvas, left + originX, top + originY, radius, axisX, axisY, clicked);
+    }
+
+    private void report(boolean transition) {
+        input.report(pointer != -1, axisX, axisY, clicked, transition);
+    }
+
+    void cancelTouch() {
+        lastTap = -1;
+        finish();
     }
 
     private void finish() {
         removeCallbacks(sendMove);
         moveScheduled = false;
-        if (clicked) {
-            input.click(false);
-            clicked = false;
-        }
-        if (finger != -1) publish(false, true);
-        tapCandidate = false;
-        finger = -1;
-        setPressed(false);
-        invalidate();
+        if (pointer == -1) return;
+        pointer = -1;
+        axisX = axisY = 0;
+        clicked = tapCandidate = false;
+        drawingLayer.invalidate();
+        report(true);
     }
 
-    private void checkSlop(float sampleX, float sampleY) {
-        float dx = sampleX - downX, dy = sampleY - downY;
+    private void checkSlop(float x, float y) {
+        float dx = x - originX, dy = y - originY;
         if (dx * dx + dy * dy > slop * slop) tapCandidate = false;
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        final int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_CANCEL) {
-            finish();
-            lastTap = -1;
-            return true;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                finish();
+                pointer = event.getPointerId(0);
+                originX = event.getX();
+                originY = event.getY();
+                float dx = originX - tapX, dy = originY - tapY;
+                clicked = lastTap >= 0 && event.getEventTime() - lastTap <= ViewConfiguration.getDoubleTapTimeout()
+                        && dx * dx + dy * dy <= (float) doubleTapSlop * doubleTapSlop;
+                lastTap = -1;
+                tapCandidate = !clicked;
+                if (clicked) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                drawingLayer.invalidate();
+                report(true);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                int index = event.findPointerIndex(pointer);
+                if (index >= 0) move(event, index);
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                tapCandidate = false;
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_UP:
+                int up = event.getActionIndex();
+                if (event.getPointerId(up) == pointer) {
+                    checkSlop(event.getX(up), event.getY(up));
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP && tapCandidate
+                            && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout()) {
+                        lastTap = event.getEventTime();
+                        tapX = originX;
+                        tapY = originY;
+                    }
+                    finish();
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                cancelTouch();
+                break;
+            default:
+                break;
         }
-        if (action == MotionEvent.ACTION_DOWN) {
-            finish();
-            finger = event.getPointerId(0);
-            x = downX = event.getX();
-            y = downY = event.getY();
-            float dx = downX - tapX, dy = downY - tapY;
-            long interval = event.getEventTime() - lastTap;
-            clicked = lastTap >= 0 && interval <= ViewConfiguration.getDoubleTapTimeout()
-                    && dx * dx + dy * dy <= (float) doubleTapSlop * doubleTapSlop;
-            lastTap = -1;
-            tapCandidate = !clicked;
-            setPressed(true);
-            publish(true, true);
-            if (clicked) {
-                performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-                input.click(true);
-            }
-        } else if (action == MotionEvent.ACTION_MOVE) {
-            int i = event.findPointerIndex(finger);
-            if (i < 0) return true;
-            for (int h = 0; h < event.getHistorySize(); ++h)
-                checkSlop(event.getHistoricalX(i, h), event.getHistoricalY(i, h));
-            x = event.getX(i);
-            y = event.getY(i);
-            checkSlop(x, y);
-            if (!moveScheduled) {
-                moveScheduled = true;
-                postOnAnimation(sendMove);
-            }
-        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
-            tapCandidate = false;
-        } else if (action == MotionEvent.ACTION_UP || (action == MotionEvent.ACTION_POINTER_UP
-                && event.getPointerId(event.getActionIndex()) == finger)) {
-            int i = event.getActionIndex();
-            checkSlop(event.getX(i), event.getY(i));
-            boolean tap = tapCandidate && action == MotionEvent.ACTION_UP
-                    && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout();
-            if (tap) {
-                lastTap = event.getEventTime();
-                tapX = downX;
-                tapY = downY;
-            }
-            finish();
-        }
-        invalidate();
         return true;
     }
 
-    @Override protected void onDetachedFromWindow() {
-        finish();
-        super.onDetachedFromWindow();
+    private void move(MotionEvent event, int index) {
+        if (tapCandidate) {
+            for (int h = 0; h < event.getHistorySize(); ++h) {
+                checkSlop(event.getHistoricalX(index, h), event.getHistoricalY(index, h));
+            }
+        }
+        float x = event.getX(index), y = event.getY(index);
+        checkSlop(x, y);
+        float dx = x - originX, dy = originY - y;
+        float travel = Math.max(1f, Math.min(maxTravel,
+                Math.min(getWidth(), getHeight()) * travelFraction));
+        float scale = Math.max(travel, (float) Math.hypot(dx, dy));
+        axisX = dx / scale;
+        axisY = dy / scale;
+        drawingLayer.invalidate();
+        if (!coalesceMoves) {
+            report(false);
+        } else if (!moveScheduled) {
+            moveScheduled = true;
+            postOnAnimation(sendMove);
+        }
     }
 
-    @Override protected void onDraw(Canvas canvas) {
-        float radius = Math.min(dp(72), Math.min(getWidth(),getHeight()) * .46f);
-        skin.draw(canvas,getWidth()/2f,getHeight()/2f,radius);
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) cancelTouch();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        cancelTouch();
+        super.onDetachedFromWindow();
     }
 }

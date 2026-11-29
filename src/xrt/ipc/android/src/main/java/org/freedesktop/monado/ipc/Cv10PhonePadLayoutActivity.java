@@ -6,10 +6,14 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.provider.Settings;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -220,7 +224,8 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
         }
 
         private final class Handles extends View {
-            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            private final DashPathEffect dashed = new DashPathEffect(new float[] {dp(6), dp(5)}, 0);
             private final int touchSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
             private int selected = -1, pointer = -1;
             private boolean resizing, moved;
@@ -234,6 +239,7 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
             }
 
             @Override protected void onDraw(Canvas canvas) {
+                drawTouchZone(canvas);
                 if (selected < 0) return;
                 Rect rect = pad.controlBounds(selected);
                 paint.setColor(ACCENT);
@@ -247,6 +253,27 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
                 paint.setColor(Cv10PhonePadSkin.BACKGROUND);
                 canvas.drawLine(x - dp(4), y + dp(4), x + dp(4), y - dp(4), paint);
                 canvas.drawLine(x, y + dp(4), x + dp(4), y, paint);
+            }
+
+            private void drawTouchZone(Canvas canvas) {
+                Rect zone = pad.controlBounds(Cv10PhonePadLayout.JOYSTICK);
+                if (zone.isEmpty()) return;
+                paint.setColor(Cv10PhonePadSkin.HINT);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1));
+                paint.setPathEffect(dashed);
+                canvas.drawRoundRect(zone.left + dp(4), zone.top + dp(4), zone.right - dp(4),
+                        zone.bottom - dp(4), dp(12), dp(12), paint);
+                paint.setPathEffect(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+                        14, getResources().getDisplayMetrics()));
+                String label = getString(R.string.cv10_pad_touch_zone);
+                CharSequence text = TextUtils.ellipsize(label, paint,
+                        Math.max(0, zone.width() - dp(20)), TextUtils.TruncateAt.END);
+                canvas.drawText(text, 0, text.length(), zone.exactCenterX(),
+                        zone.exactCenterY() - (paint.ascent() + paint.descent()) / 2, paint);
             }
 
             private int handleX(Rect rect) { return rect.right - dp(11); }

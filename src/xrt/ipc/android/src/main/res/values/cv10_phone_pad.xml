@@ -1,8 +1,8 @@
 <resources>
     <string name="cv10_pad_title">Phone controller</string>
-    <string name="cv10_pad_hint">Point your phone at a target in the headset.</string>
-    <string name="cv10_pad_tap">Joystick\nDrag to move. Double-tap to click.</string>
-    <string name="cv10_pad_accessibility">Joystick. Drag to move. Double-tap to click, and hold the second tap to drag while clicked.</string>
+    <string name="cv10_pad_hint">Aim with your phone. Touch and drag to move the stick.</string>
+    <string name="cv10_pad_touch_zone">Floating stick area</string>
+    <string name="cv10_pad_accessibility">Floating stick area. Touch sets the center. Drag to move or double-tap to click.</string>
     <string name="cv10_pad_trigger">Trigger</string>
     <string name="cv10_pad_stick_click">Stick click</string>
     <string name="cv10_pad_menu">Menu</string>
