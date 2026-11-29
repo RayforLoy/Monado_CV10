@@ -32,20 +32,20 @@ import android.view.WindowManager
 import android.widget.TextView
 import androidx.annotation.Keep
 import androidx.core.content.ContextCompat
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.freedesktop.monado.android_common.Cv10UsbAccess
 import org.freedesktop.monado.auxiliary.MonadoView
+import org.freedesktop.monado.ipc.Cv10PhonePadSurface
 
 private const val PANEL_WIDTH = 1280
 private const val PANEL_HEIGHT = 720
 
 /** An offline OpenXR app picker that runs in a separate client process. */
-class Cv10SpatialLauncherActivity : Activity() {
+class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
     private lateinit var controls: TextView
-    private lateinit var input: Cv10LaserInput
+    private lateinit var input: Cv10LauncherTouch
+    private var phonePad: Cv10PhonePadSurface.Input? = null
     private var apps = emptyList<Cv10AppEntry>()
     private var xrOnly = false
     private var page = 0
@@ -58,7 +58,7 @@ class Cv10SpatialLauncherActivity : Activity() {
     private var pendingLaunch: Cv10AppEntry? = null
     private var renderState: SpatialLauncherState? = null
     private var hitTargets = emptyList<HitTarget>()
-    private var controllerMode = LauncherControllerMode.PHONE
+    private var cf20Connected = false
     private var resumed = false
     private var controllerInputSince = Long.MAX_VALUE
     private val controllerReceiver = object : BroadcastReceiver() {
@@ -66,12 +66,11 @@ class Cv10SpatialLauncherActivity : Activity() {
             val kind = intent.getIntExtra(Cv10ControllerLauncherInput.KIND, 0)
             val started = intent.getLongExtra(Cv10ControllerLauncherInput.START_TIME, 0)
             when (kind) {
-                Cv10ControllerLauncherInput.CONNECTED ->
-                    setControllerMode(LauncherControllerMode.CF20)
-                Cv10ControllerLauncherInput.DISCONNECTED -> if (controllerMode == LauncherControllerMode.CF20) {
-                    setControllerMode(LauncherControllerMode.CF20_WAITING)
+                Cv10ControllerLauncherInput.CONNECTED, Cv10ControllerLauncherInput.DISCONNECTED -> {
+                    cf20Connected = kind == Cv10ControllerLauncherInput.CONNECTED
+                    updateControls()
                 }
-                else -> if (controllerMode == LauncherControllerMode.CF20 &&
+                else -> if (cf20Connected &&
                     canUseController() && started >= controllerInputSince
                 ) {
                     when (kind) {
@@ -106,7 +105,7 @@ class Cv10SpatialLauncherActivity : Activity() {
 
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
-                if (!::input.isInitialized || renderState?.ready != true || !controllerMode.usesPhone) return
+                if (!::input.isInitialized || renderState?.ready != true || phonePad == null) return
                 val regions = input.gestureRegions()
                 val left = regions.leftInset + 0.025f * regions.width
                 val right = width - regions.rightInset - 0.025f * regions.width
@@ -127,24 +126,23 @@ class Cv10SpatialLauncherActivity : Activity() {
         }
         setContentView(controls)
         input =
-            Cv10LaserInput(
+            Cv10LauncherTouch(
                 view = controls,
-                onAim = { x, y -> renderState?.setAim(x, y) },
-                onConfirm = { renderState?.requestPhoneClick() },
+                onConfirm = { phonePad?.select() },
                 onBack = { close() },
                 onHome = ::goHome,
-                onRecenter = { renderState?.recenter() },
+                onRecenter = {
+                    phonePad?.recenter()
+                    renderState?.recenter()
+                },
                 onPage = ::movePage,
             )
-        controls.setOnTouchListener(input)
+        controls.setOnTouchListener { view, event ->
+            canUseController() && phonePad != null && input.onTouch(view, event)
+        }
         controls.setOnClickListener {
             when {
-                renderState?.ready == true -> when {
-                    controllerMode == LauncherControllerMode.CF20_WAITING ->
-                        setControllerMode(LauncherControllerMode.PHONE_FALLBACK)
-                    controllerMode.usesPhone -> input.confirm()
-                    else -> Unit
-                }
+                renderState?.ready == true -> if (canUseController()) phonePad?.select() else Unit
                 renderState != null -> Unit
                 startupFailed -> showStartupOptions()
                 else -> startRenderer(requestUsb = true)
@@ -177,7 +175,7 @@ class Cv10SpatialLauncherActivity : Activity() {
         directLaunch.onPause()
         resumed = false
         controllerInputSince = Long.MAX_VALUE
-        input.stop()
+        input.cancelTouch()
         super.onPause()
     }
 
@@ -191,6 +189,7 @@ class Cv10SpatialLauncherActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         controllerInputSince = if (hasFocus && resumed) SystemClock.uptimeMillis() else Long.MAX_VALUE
+        if (!hasFocus) input.cancelTouch()
         if (!hasFocus || !visible || isFinishing) return
         directLaunch.onWindowFocused()
         if (waitingForUsbAccess) startRenderer(requestUsb = false)
@@ -222,15 +221,11 @@ class Cv10SpatialLauncherActivity : Activity() {
                         if (renderState?.ready == true && !closing) updateControls()
                     }
                 },
-                onPointerClick = { x, y, phone ->
-                    runOnUiThread {
-                        val phoneReady = resumed && hasWindowFocus() && controllerMode.usesPhone
-                        if (if (phone) phoneReady else canUseController()) confirm(x, y)
-                    }
+                onPointerClick = { x, y ->
+                    runOnUiThread { if (canUseController()) confirm(x, y) }
                 },
                 onControllerBack = { runOnUiThread { if (canUseController()) close() } },
             )
-        state.controllerMode = controllerMode.nativeValue
         renderState = state
         controls.setText(R.string.cv10_spatial_opening)
         controls.postDelayed(
@@ -337,30 +332,26 @@ class Cv10SpatialLauncherActivity : Activity() {
         hitTargets.firstOrNull { it.bounds.contains(canvasX, canvasY) }?.action?.invoke()
     }
 
-    private fun setControllerMode(mode: LauncherControllerMode) {
-        if (controllerMode == mode) return
-        controllerMode = mode
-        renderState?.controllerMode = mode.nativeValue
+    override fun setPhonePadInput(input: Cv10PhonePadSurface.Input?) {
+        phonePad = input
+        if (input == null) this.input.cancelTouch()
         updateControls()
     }
 
     private fun updateControls() {
-        if (resumed && controllerMode.usesPhone) input.start() else input.stop()
         if (renderState?.ready != true) return
         controls.setText(
-            when (controllerMode) {
-                LauncherControllerMode.CF20 -> R.string.cv10_spatial_cf20_controls
-                LauncherControllerMode.CF20_WAITING -> R.string.cv10_spatial_cf20_waiting
-                else -> R.string.cv10_spatial_phone_controls
+            when {
+                phonePad != null -> R.string.cv10_spatial_phone_controls
+                cf20Connected -> R.string.cv10_spatial_cf20_controls
+                else -> R.string.cv10_spatial_controller_waiting
             },
         )
         controls.invalidate()
     }
 
     private fun canUseController(): Boolean =
-        resumed && hasWindowFocus() && renderState?.ready == true && !closing &&
-            controllerMode != LauncherControllerMode.CF20_WAITING &&
-            controllerMode != LauncherControllerMode.PHONE_FALLBACK
+        resumed && hasWindowFocus() && renderState?.ready == true && !closing
 
     private fun goHome() {
         if (closing) return
@@ -512,30 +503,19 @@ class Cv10SpatialLauncherActivity : Activity() {
     }
 }
 
-// These values are also read by the native draw loop.
-private enum class LauncherControllerMode(val nativeValue: Int, val usesPhone: Boolean) {
-    PHONE(0, true),
-    CF20(1, false),
-    CF20_WAITING(2, false),
-    PHONE_FALLBACK(3, true),
-}
-
 /** Single-writer render commands shared by the Android UI and the OpenXR frame loop. */
 @Keep
 internal class SpatialLauncherState(
-    private val onPointerClick: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
+    private val onPointerClick: (Float, Float) -> Unit = { _, _ -> },
     private val onControllerBack: () -> Unit = {},
     private val onReady: () -> Unit,
 ) {
     private val panel = AtomicReference<Bitmap>()
-    private val packedAim = AtomicLong()
-    private val phoneClick = AtomicBoolean()
     private val recenterCount = AtomicInteger()
 
     @Volatile private var pointerTargets = emptyList<RectF>()
 
     @Volatile var stop = false
-    @Volatile var controllerMode = 0
     @Volatile var ready = false
         private set
 
@@ -544,14 +524,6 @@ internal class SpatialLauncherState(
     }
 
     fun takePanel(): Bitmap? = panel.getAndSet(null)
-
-    fun setAim(x: Float, y: Float) {
-        val xBits = x.toRawBits().toLong()
-        val yBits = y.toRawBits().toLong()
-        packedAim.set((xBits shl 32) or (yBits and 0xffffffffL))
-    }
-
-    fun aimBits(): Long = packedAim.get()
 
     fun setPointerTargets(bounds: List<RectF>) {
         pointerTargets = bounds
@@ -563,11 +535,7 @@ internal class SpatialLauncherState(
         return pointerTargets.any { it.contains(canvasX, canvasY) }
     }
 
-    fun requestPhoneClick() { phoneClick.set(true) }
-
-    fun takePhoneClick() = phoneClick.getAndSet(false)
-
-    fun pointerClick(x: Float, y: Float, phone: Boolean) = onPointerClick(x, y, phone)
+    fun pointerClick(x: Float, y: Float) = onPointerClick(x, y)
 
     fun controllerBack() = onControllerBack()
 
@@ -576,8 +544,6 @@ internal class SpatialLauncherState(
     }
 
     fun recenterGeneration(): Int = recenterCount.get()
-
-    fun controllerMode(): Int = controllerMode
 
     fun shouldStop(): Boolean = stop
 

@@ -67,19 +67,10 @@ multiply(XrQuaternionf a, XrQuaternionf b)
 	return {axis.x, axis.y, axis.z, a.w * b.w - dot(v, w)};
 }
 
-enum class PointerSource
-{
-	Phone,
-	Cf20,
-	Kit,
-};
-
 struct Aim
 {
-	PointerSource source;
 	XrVector3f origin;
 	XrVector3f forward;
-	XrVector3f up;
 };
 
 struct PanelHit
@@ -93,16 +84,9 @@ struct PanelHit
 inline PanelHit
 intersect_panel(const Aim &aim, XrPosef panel, float width, float height)
 {
-	XrVector3f origin = aim.origin;
-	XrVector3f direction = aim.forward;
-	if (aim.source == PointerSource::Kit) {
-		// HVRRaycasterBase.GetRay with the 6DoF controller scale reset to zero.
-		origin = origin - aim.forward * 0.002f - aim.up * 0.040f;
-		direction = aim.forward * 1.002f - aim.up * 0.993f;
-	}
 	const auto inverse = conjugate(panel.orientation);
-	const auto from = rotate(inverse, origin - panel.position);
-	const auto ray = rotate(inverse, direction);
+	const auto from = rotate(inverse, aim.origin - panel.position);
+	const auto ray = rotate(inverse, aim.forward);
 	if (ray.z >= -0.00001f || from.z <= 0.0f) {
 		return {};
 	}
@@ -110,7 +94,7 @@ intersect_panel(const Aim &aim, XrPosef panel, float width, float height)
 	const auto hit = from + ray * distance;
 	const float x = hit.x * 2.0f / width;
 	const float y = -hit.y * 2.0f / height;
-	return {origin + direction * distance, x, y, std::abs(x) <= 1.0f && std::abs(y) <= 1.0f};
+	return {aim.origin + aim.forward * distance, x, y, std::abs(x) <= 1.0f && std::abs(y) <= 1.0f};
 }
 
 struct Pointer
@@ -125,22 +109,13 @@ struct Pointer
 inline Pointer
 pointer_geometry(const Aim &aim, const PanelHit &hit)
 {
-	XrVector3f direction = aim.forward;
-	XrVector3f start = aim.origin;
-	switch (aim.source) {
-	case PointerSource::Phone: start = start + aim.forward * 0.0644f; break;
-	case PointerSource::Cf20: start = start + aim.forward * 0.069f + aim.up * 0.020f; break;
-	case PointerSource::Kit:
-		start = start - aim.forward * 0.010f - aim.up * 0.034f;
-		direction = direction - aim.up;
-		break;
-	}
+	const auto start = aim.origin + aim.forward * 0.035f;
 	constexpr float far_distance = 7.0f;
-	const float distance = std::sqrt(dot(hit.point - aim.origin, hit.point - aim.origin));
+	const float distance = dot(hit.point - aim.origin, aim.forward);
 	if (hit.valid && distance < far_distance) {
-		return {start, aim.origin + direction * (0.8f * distance) + aim.up * 0.020f, hit.point, 0.24f, true};
+		return {distance > 0.035f ? start : aim.origin, hit.point, hit.point, 0.24f, true};
 	}
-	const auto far_point = aim.origin + direction * far_distance;
+	const auto far_point = aim.origin + aim.forward * far_distance;
 	return {start, far_point, far_point, 0.06f, false};
 }
 

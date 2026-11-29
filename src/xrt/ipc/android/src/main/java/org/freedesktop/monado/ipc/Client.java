@@ -286,7 +286,8 @@ public class Client implements ServiceConnection {
             ours = fds[0];
             theirs = fds[1];
             if (context_ instanceof Activity && isCv10RuntimePackage(packageName)
-                    && !packageName.equals(context_.getPackageName()) && MonadoView.canPresentOnCv10(context_)) {
+                    && (!packageName.equals(context_.getPackageName()) || context_ instanceof Cv10PhonePadSurface)
+                    && MonadoView.canPresentOnCv10(context_)) {
                 ICv10PhonePad remote = monado.connectWithPhonePad(theirs, phoneLife);
                 if (remote != null) {
                     synchronized (this) {

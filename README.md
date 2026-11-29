@@ -4,6 +4,10 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
+**v0.1.4-rc.8** 的离线 3D 启动器用 OpenXR Actions 读取左右手的 `aim/pose`、确认和返回。手机激光沿机身长轴由顶部指向外侧。手机轻点经运行时成为标准确认动作，手机回正手势也使用运行时的手柄校准。运行时提供 `XR_EXT_render_model` 和 `XR_EXT_interaction_render_model` 时，启动器定位并绘制内置手机模型和已导入的 CF20 静态 GLB 模型。模型扩展不可用时仍可使用动作和射线。启动时会检查手机音量键服务并提示启用。[rc.8 安装包、配套工具与校验值](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.8)
+
+手机外显截图有画面而镜片黑屏时，可用原版 Hello XR 和镜片实拍对照。Fold7 原厂线在重启外显后仍复现过黑屏，同一 Hello XR 会话在保留手机端、供电并重接眼镜端后恢复右镜。[黑屏对照与重接记录](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/device-openxr-check.md#11-月-29-日再次复现)
+
 **v0.1.4-rc.7** 在「设置 → 手柄与输入 → CF20 姿态处理」默认开启 300 Hz 姿态插值和一帧姿态缓冲，默认关闭卡尔曼滤波和姿态预测。缓冲在插值开启且预测关闭时生效，保留用户保存的开关值。它使用比目标呈现时间早约 41 ms 的历史姿态，其中约 30 ms 来自 Fold7 对照测得的报告与呈现时间差，其余约为一帧。蓝牙报告速率由手柄和连接决定。[rc.7 安装包、配套工具和校验值](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.7)
 
 Fold7 使用原版 Hello XR 做同动对照时，诊断构建的运动中重复姿态从 26.1% 降至 0/632，CF20 相对手机的姿态滞后由约 27 ms 增至 33 ms。佩戴测试反馈运动更流畅，延迟增量可接受。拖影改善待单独验证。
@@ -225,7 +229,7 @@ Windows 使用 JDK 17、Python 3、Android SDK Platform 35、Build Tools 34.0.0�
 
 公开 APK 支持在 Monado CV10 首页的「更多选项 → 导入已校准的 CF20 手柄模型」选择本地 GLB。运行时校验文件摘要，保存到应用私有目录。重新打开 OpenXR 应用后，使用真实 CF20 的那只手可以提供模型。未导入时，CF20 的按键、瞄准和握持位姿仍可用。手机触控板启用并产生姿态后，运行时可独立提供随包分发的手机模型。提取步骤和已校准文件的摘要见[模型说明](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-company-handoff/controller/cf20-openxr-model.md)。
 
-自行构建也可指定 `-Pcv10ControllerModel=D:/path/to/cf20.glb` 嵌入本地模型。坐标约定为握持原点、按键朝上、前端朝 OpenXR 局部 −Z。公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格局部 +Z 指向屏幕正面，+Y 指向手机顶边。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算；手机模型和射线共用同一个手位。手机射线沿用平放时沿顶边、竖持时朝背面的瞄准校准。手机和 CF20 的 GLB 使用各自的缓存 UUID。
+自行构建也可指定 `-Pcv10ControllerModel=D:/path/to/cf20.glb` 嵌入本地模型。坐标约定为握持原点、按键朝上、前端朝 OpenXR 局部 −Z。公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格局部 +Z 指向屏幕正面，+Y 指向手机顶边。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算，手机模型和射线共用同一个手位。rc.8 起，手机射线沿机身长轴指向顶边。手机和 CF20 的 GLB 使用各自的缓存 UUID。
 
 应用同时启用 `XR_EXT_render_model` 与 `XR_EXT_interaction_render_model`，为左手和右手分别绑定动作，并调用 `xrSyncActions`。收到 `XrEventDataInteractionRenderModelsChangedEXT` 后重新枚举模型。用 `xrGetRenderModelPropertiesEXT` 取得当前会话的缓存 ID，再通过 `xrCreateRenderModelAssetEXT` 和 `xrGetRenderModelAssetDataEXT` 两次调用取得 GLB。两种模型都是静态网格，动画节点数为 0。请对每个模型调用 `xrGetRenderModelPoseTopLevelUserPathEXT` 识别左右手，并为它单独创建模型空间。角色交换或设备断开后，重新枚举的 ID 反映当前来源，旧模型空间不再定位。
 

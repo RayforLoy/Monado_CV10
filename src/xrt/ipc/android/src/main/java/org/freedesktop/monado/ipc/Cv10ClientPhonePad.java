@@ -73,6 +73,9 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
 
     private void remove() {
         ui.removeCallbacks(refresh);
+        if (owner instanceof Cv10PhonePadSurface) {
+            ((Cv10PhonePadSurface) owner).setPhonePadInput(null);
+        }
         if (panel != null && panel.getParent() instanceof ViewGroup) ((ViewGroup) panel.getParent()).removeView(panel);
         panel = null;
         held = 0;
@@ -93,6 +96,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
         // The control face stays portrait even when a third-party app locks landscape.
         final int rotation = decor().getDisplay().getRotation() == Surface.ROTATION_180
                 ? Surface.ROTATION_180 : Surface.ROTATION_0;
+        final boolean customSurface = owner instanceof Cv10PhonePadSurface;
         final boolean preferOverlay = owner instanceof NativeActivity &&
                 decor().getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY;
         worker.execute(() -> {
@@ -102,7 +106,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
             int savedMode = 0;
             try {
                 result = remote.activateForWindow(rotation, preferOverlay);
-                if (result == ICv10PhonePad.DECOR) {
+                if (result == ICv10PhonePad.DECOR && !customSurface) {
                     layout = remote.getLayout();
                     suspended = remote.isSuspended();
                     paired = remote.pairedPc(); savedMode = remote.gamepadMode();
@@ -123,6 +127,22 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                 }
                 if (mode == ICv10PhonePad.OVERLAY) {
                     live = true;
+                    return;
+                }
+                if (customSurface) {
+                    live = true;
+                    ((Cv10PhonePadSurface) owner).setPhonePadInput(new Cv10PhonePadSurface.Input() {
+                        @Override public void select() {
+                            if (closed || generation != epoch || !eligible()) return;
+                            send(() -> {
+                                remote.buttons(ICv10PhonePad.TRIGGER);
+                                remote.buttons(0);
+                            });
+                        }
+                        @Override public void recenter() {
+                            if (!closed && generation == epoch && eligible()) send(remote::recenter);
+                        }
+                    });
                     return;
                 }
                 if (!(decor() instanceof ViewGroup)) { send(remote::hide); return; }
