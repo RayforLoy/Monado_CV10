@@ -39,6 +39,7 @@
     <string name="cv10_pose_back">返回手柄与输入</string>
     <string name="cv10_pose_interpolation">300 Hz 姿态插值</string>
     <string name="cv10_pose_kalman">卡尔曼滤波</string>
+    <string name="cv10_pose_prediction">姿态预测</string>
     <string name="desk_extensions">扩展功能</string>
     <string name="desk_diagnostics">诊断</string>
     <string name="desk_about">关于</string>

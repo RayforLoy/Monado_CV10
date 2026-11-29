@@ -387,7 +387,8 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 val prefs = Cv10SimulationSettings.preferences(this)
                 listOf(
                     S.cv10_pose_interpolation to Cv10SimulationSettings.POSE_INTERPOLATION,
-                    S.cv10_pose_kalman to Cv10SimulationSettings.POSE_KALMAN
+                    S.cv10_pose_kalman to Cv10SimulationSettings.POSE_KALMAN,
+                    S.cv10_pose_prediction to Cv10SimulationSettings.POSE_PREDICTION
                 ).forEach { (label, key) ->
                     page.addView(MaterialSwitch(this).apply {
                         setText(label)

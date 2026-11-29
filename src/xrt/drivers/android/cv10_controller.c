@@ -288,10 +288,11 @@ record_pose_timing(struct cv10_controller *d, int64_t pose_ns)
 			        d->perf_clamped == 0 ? 0.0 : d->perf_excess_prediction_ns * 1e-6 / d->perf_clamped);
 		}
 		if (!d->phone) {
-			U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s (interpolation %s, Kalman %s)",
+		U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s (interpolation %s, Kalman %s, prediction %s)",
 			        d->perf_resampled / window_s,
 			        (d->cf20_pose.options & CV10_CF20_INTERPOLATE) ? "on" : "off",
-			        (d->cf20_pose.options & CV10_CF20_KALMAN) ? "on" : "off");
+		        (d->cf20_pose.options & CV10_CF20_KALMAN) ? "on" : "off",
+		        (d->cf20_pose.options & CV10_CF20_PREDICT) ? "on" : "off");
 		}
 		d->perf_first_ns = pose_ns;
 		d->perf_samples = 0;
@@ -403,7 +404,8 @@ update_report_with_poses(struct cv10_controller *d,
 		d->report_ns = timestamp;
 		bool valid = !d->buttons_only && values[4] != 0 && report_is_fresh(pose_ns);
 		if (valid && !phone && !d->kit) {
-			const unsigned options = (unsigned)values[23] & (CV10_CF20_INTERPOLATE | CV10_CF20_KALMAN);
+			const unsigned options =
+			    (unsigned)values[23] & (CV10_CF20_INTERPOLATE | CV10_CF20_KALMAN | CV10_CF20_PREDICT);
 			// Older poses belong to the previous coordinate system when a recenter is observed.
 			if (!reset_pose) {
 				for (size_t i = 0; i < batch_count; ++i) {
@@ -654,8 +656,10 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 
 	// Polling may be faster than the IMU/BLE. Use the last velocity for a bounded prediction
 	// so a fresh locate call advances between source reports without extrapolating a stale hand.
-	int64_t latest = d->pose_ns + (d->kit ? 0 : CV10_CONTROLLER_PREDICTION_NS);
-	if (!d->phone && !d->kit) {
+	const bool cf20 = !d->phone && !d->kit;
+	const bool predict = !cf20 || (d->cf20_pose.options & CV10_CF20_PREDICT) != 0;
+	int64_t latest = d->pose_ns + (predict && !d->kit ? CV10_CONTROLLER_PREDICTION_NS : 0);
+	if (cf20 && predict) {
 		// The reconstructed orientation can precede BLE delivery. Keep the original limit
 		// relative to delivery, and bound extra extrapolation to about one CV10 frame.
 		const int64_t delay_ns = d->report_ns - d->pose_ns;
@@ -666,13 +670,12 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 	const int64_t query = at_ns > latest ? latest : at_ns;
 	if (d->timing) {
 		d->perf_queries++;
-		if (at_ns > query) {
+		if (predict && at_ns > query) {
 			d->perf_clamped++;
 			d->perf_excess_prediction_ns += at_ns - query;
 		}
 	}
-	const bool found = !d->phone && !d->kit
-	                       ? cv10_cf20_pose_filter_get(&d->cf20_pose, d->history, query, out)
+	const bool found = cf20 ? cv10_cf20_pose_filter_get(&d->cf20_pose, d->history, query, out)
 	                       : m_relation_history_get(d->history, query, out) != M_RELATION_HISTORY_RESULT_INVALID;
 	if (!found) {
 		out->pose.orientation.w = 1;
@@ -700,7 +703,7 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 		if (d->phone) {
 			cv10_phone_arm_apply(&d->arm, query, &head, d->right, d->phone_aims_from_top_edge, out);
 		} else {
-			cv10_arm_model_apply(&d->arm, query, &head, d->right, out);
+			cv10_arm_model_apply(&d->arm, predict ? query : at_ns, &head, d->right, out);
 		}
 	}
 	if (!d->kit) {

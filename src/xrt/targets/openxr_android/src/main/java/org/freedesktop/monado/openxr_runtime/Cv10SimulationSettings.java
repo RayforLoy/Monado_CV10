@@ -9,6 +9,7 @@ final class Cv10SimulationSettings {
     static final int POSITION_IDLE = 0, POSITION_RECORDING = 1, POSITION_SAVED = 2, POSITION_FAILED = 3;
     static final String POSE_INTERPOLATION = "pose_interpolation";
     static final String POSE_KALMAN = "pose_kalman";
+    static final String POSE_PREDICTION = "pose_prediction";
     private static final float DEFAULT_HEIGHT = 1.50f;
     private static final long REQUEST_MS = 90_000L;
     private static final String HEIGHT = "height", HEIGHT_CORRECTION = "height_correction";
@@ -30,7 +31,9 @@ final class Cv10SimulationSettings {
     static int poseOptions(SharedPreferences prefs) {
         // Matches cv10_cf20_pose_options in the native driver.
         int options = prefs.getBoolean(POSE_INTERPOLATION, false) ? 1 : 0;
-        return prefs.getBoolean(POSE_KALMAN, false) ? options | 2 : options;
+        if (prefs.getBoolean(POSE_KALMAN, false)) options |= 2;
+        if (prefs.getBoolean(POSE_PREDICTION, false)) options |= 4;
+        return options;
     }
 
     static float height(SharedPreferences prefs) {

@@ -39,10 +39,10 @@ TEST_CASE("CF20 interpolates irregular packets onto a 300 Hz timeline", "[cv10]"
 	xrt_space_relation pose{};
 	CHECK(m_relation_history_get_exact(history, start + CV10_CF20_POSE_STEP_NS, &pose));
 	CHECK(pose.pose.orientation.y > 0);
+	const auto last = sample_yaw(1.0f);
 	CHECK(cv10_cf20_pose_filter_get(&filter, history, time + 10 * U_TIME_1MS_IN_NS, &pose));
 	CHECK(pose.angular_velocity.y == Catch::Approx(1.0f).margin(0.001f));
-	const auto expected = sample_yaw(1.01f);
-	CHECK(math_quat_dot(&expected.pose.orientation, &pose.pose.orientation) > 0.99999f);
+	CHECK(pose.pose.orientation.y == Catch::Approx(last.pose.orientation.y).margin(0.00001f));
 	m_relation_history_destroy(&history);
 }
 
@@ -69,10 +69,12 @@ TEST_CASE("CF20 pose filter handles quaternion signs and restarts across a gap",
 	m_relation_history_destroy(&history);
 }
 
-TEST_CASE("CF20 interpolation and filtering can be switched independently", "[cv10]")
+TEST_CASE("CF20 interpolation, filtering and prediction can be switched independently", "[cv10]")
 {
 	const unsigned options = GENERATE(0u, static_cast<unsigned>(CV10_CF20_INTERPOLATE),
 	                                  static_cast<unsigned>(CV10_CF20_KALMAN), processing);
+	const bool predict = GENERATE(false, true);
+	const unsigned mode = options | (predict ? static_cast<unsigned>(CV10_CF20_PREDICT) : 0u);
 	const int64_t start = U_TIME_1S_IN_NS;
 	const int64_t packet = 10 * U_TIME_1MS_IN_NS;
 	const auto first = sample_yaw(0);
@@ -81,9 +83,9 @@ TEST_CASE("CF20 interpolation and filtering can be switched independently", "[cv
 	m_relation_history *history = nullptr;
 	m_relation_history_create(&history);
 	cv10_cf20_pose_filter filter{};
-	unsigned written = cv10_cf20_pose_filter_push(&filter, history, &first, start, options);
-	written += cv10_cf20_pose_filter_push(&filter, history, &moved, start + packet, options);
-	written += cv10_cf20_pose_filter_push(&filter, history, &second, start + 2 * packet, options);
+	unsigned written = cv10_cf20_pose_filter_push(&filter, history, &first, start, mode);
+	written += cv10_cf20_pose_filter_push(&filter, history, &moved, start + packet, mode);
+	written += cv10_cf20_pose_filter_push(&filter, history, &second, start + 2 * packet, mode);
 	const bool interp = (options & CV10_CF20_INTERPOLATE) != 0;
 	const bool kalman = (options & CV10_CF20_KALMAN) != 0;
 	CHECK(written == (interp ? 7 : 0));
@@ -96,14 +98,25 @@ TEST_CASE("CF20 interpolation and filtering can be switched independently", "[cv
 		CHECK(pose.pose.orientation.y == second.pose.orientation.y);
 		CHECK(pose.angular_velocity.y == Catch::Approx(20.0f).margin(0.15f));
 	}
+	const float measured_y = pose.pose.orientation.y;
+	CHECK(cv10_cf20_pose_filter_get(&filter, history, start + 3 * packet, &pose));
+	if (predict) {
+		CHECK(pose.pose.orientation.y > measured_y + 0.001f);
+	} else {
+		CHECK(pose.pose.orientation.y == measured_y);
+	}
 	CHECK(cv10_cf20_pose_filter_get(&filter, history, start + 4 * U_TIME_1MS_IN_NS, &pose));
 	if (interp) {
 		CHECK(pose.pose.orientation.y > 0);
 	} else {
 		CHECK(pose.pose.orientation.y == 0);
 	}
-	// A mode change must not reuse an old filtered pose, grid point, or velocity.
-	cv10_cf20_pose_filter_push(&filter, history, &moved, start + 3 * packet, options ^ processing);
+	// Only changing the prediction switch preserves measured history.
+	cv10_cf20_pose_filter_push(&filter, history, &moved, start + 3 * packet, mode ^ CV10_CF20_PREDICT);
+	CHECK(m_relation_history_get_size(history) > (interp ? 7 : 3));
+	CHECK(filter.options == (mode ^ CV10_CF20_PREDICT));
+	// Changing interpolation or filtering must discard previous smoothing state.
+	cv10_cf20_pose_filter_push(&filter, history, &moved, start + 4 * packet, mode ^ processing);
 	CHECK(m_relation_history_get_size(history) == 1);
 	CHECK(filter.measured.pose.orientation.y == moved.pose.orientation.y);
 	CHECK(filter.measured.angular_velocity.y == 0);

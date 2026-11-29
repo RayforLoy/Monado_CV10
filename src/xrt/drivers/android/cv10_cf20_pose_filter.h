@@ -18,6 +18,7 @@ enum cv10_cf20_pose_options
 {
 	CV10_CF20_INTERPOLATE = 1 << 0,
 	CV10_CF20_KALMAN = 1 << 1,
+	CV10_CF20_PREDICT = 1 << 2,
 };
 
 struct cv10_cf20_velocity_sample
@@ -128,7 +129,9 @@ cv10_cf20_pose_filter_push(struct cv10_cf20_pose_filter *filter,
 	corrected.relation_flags = (enum xrt_space_relation_flags)(corrected.relation_flags |
 	                                                           XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT);
 	const bool interpolate = (options & CV10_CF20_INTERPOLATE) != 0;
-	if (filter->measured_ns == 0 || elapsed_ns > CV10_CF20_POSE_RESET_GAP_NS || filter->options != options) {
+	const unsigned history_options = CV10_CF20_INTERPOLATE | CV10_CF20_KALMAN;
+	if (filter->measured_ns == 0 || elapsed_ns > CV10_CF20_POSE_RESET_GAP_NS ||
+	    ((filter->options ^ options) & history_options) != 0) {
 		const struct xrt_vec3 stopped = {0, 0, 0};
 		corrected.angular_velocity = stopped;
 		const struct cv10_cf20_pose_filter initial = {
@@ -169,6 +172,7 @@ cv10_cf20_pose_filter_push(struct cv10_cf20_pose_filter *filter,
 	}
 	filter->measured = corrected;
 	filter->measured_ns = timestamp_ns;
+	filter->options = options;
 	return added;
 }
 
@@ -182,8 +186,12 @@ cv10_cf20_pose_filter_get(const struct cv10_cf20_pose_filter *filter,
 		return false;
 	}
 	if (timestamp_ns >= filter->measured_ns) {
-		// Start from the newest corrected report, even if it fell between grid points.
-		m_predict_relation(&filter->measured, (double)(timestamp_ns - filter->measured_ns) * 1e-9, out);
+		// Huawei's physical controller path returns the latest report when polled.
+		// Only the opt-in Monado predictor advances beyond the latest report.
+		*out = filter->measured;
+		if (timestamp_ns > filter->measured_ns && (filter->options & CV10_CF20_PREDICT) != 0) {
+			m_predict_relation(&filter->measured, (double)(timestamp_ns - filter->measured_ns) * 1e-9, out);
+		}
 		return true;
 	}
 	if ((filter->options & CV10_CF20_INTERPOLATE) == 0) {
