@@ -12,6 +12,7 @@
 #include "xrt/xrt_compiler.h"
 
 #include "util/u_misc.h"
+#include "util/u_time.h"
 
 #include "android/android_globals.h"
 #include "android/android_custom_surface.h"
@@ -22,6 +23,8 @@
 
 #include <poll.h>
 #include <errno.h>
+#include <inttypes.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <linux/input.h>
@@ -189,6 +192,19 @@ comp_window_android_init_swapchain(struct comp_target *ct, uint32_t width, uint3
 		android_globals_store_window((struct _ANativeWindow *)window);
 	}
 
+	// A reopened Android output may use a different CV10 mode with the runtime still alive.
+	// Read it after acquiring the window and before the swapchain creates its frame pacer.
+	struct comp_compositor *c = ct->c;
+	if (c->is_cv10) {
+		const float hz = android_custom_surface_get_cv10_refresh_rate(android_globals_get_vm(),
+		                                                             android_globals_get_context());
+		if (isfinite(hz) && hz > 0.0f) {
+			c->frame_interval_ns = time_s_to_ns(1.0 / hz);
+			c->xdev_compositor_mode.frame_interval_ns = c->frame_interval_ns;
+			COMP_INFO(c, "CV10_OUTPUT_RATE %.2f Hz period_ns=%" PRIi64, hz, c->frame_interval_ns);
+		}
+	}
+
 	return true;
 }
 
@@ -203,7 +219,7 @@ comp_window_android_create(struct comp_compositor *c)
 {
 	struct comp_window_android *w = U_TYPED_CALLOC(struct comp_window_android);
 
-	// The display timing code hasn't been tested on Android and may be broken.
+	// Android composition uses the display's nominal cadence.
 	comp_target_swapchain_init_and_set_fnptrs(&w->base, COMP_TARGET_FORCE_FAKE_DISPLAY_TIMING);
 
 	w->base.base.name = "Android";
