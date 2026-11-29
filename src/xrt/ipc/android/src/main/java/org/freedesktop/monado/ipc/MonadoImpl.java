@@ -111,9 +111,17 @@ public class MonadoImpl extends IMonado.Stub {
     @Override
     public ICv10PhonePad connectWithPhonePad(ParcelFileDescriptor fd, IBinder clientLife) throws RemoteException {
         connect(fd);
+        return connectPhonePad(clientLife);
+    }
+
+    @Override
+    public ICv10PhonePad connectPhonePad(IBinder clientLife) throws RemoteException {
         if (!org.freedesktop.monado.auxiliary.Cv10ControllerRoles.enabled(context)) return null;
-        int pid = Binder.getCallingPid();
-        return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> nativePrimarySession(pid));
+        // Standard OpenXR Loader clients manage their own activity lifecycle. Their
+        // runtime is loaded in-process, so the IPC server cannot always identify
+        // them as the focused legacy client; the per-process connection is scoped
+        // to the caller and activate/hide follows that activity's resume/pause.
+        return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> true);
     }
 
     private static native boolean nativePrimarySession(int pid);
