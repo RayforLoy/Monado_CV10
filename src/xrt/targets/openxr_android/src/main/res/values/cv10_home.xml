@@ -18,7 +18,9 @@
     <string name="desk_readyhelp">Choose an installed XR app or open the launcher inside your glasses.</string>
     <string name="desk_connection">Connection</string>
     <string name="desk_runtime">OpenXR runtime</string>
-    <string name="desk_panel">Glasses display</string>
+    <string name="desk_panel">CV10 negotiated output</string>
+    <string name="desk_panel_mode">%1$d × %2$d @ %3$s Hz</string>
+    <string name="desk_panel_waiting">Display unavailable</string>
     <string name="desk_absent">Disconnected</string>
     <string name="desk_granted">Access granted</string>
     <string name="desk_denied">Permission needed</string>

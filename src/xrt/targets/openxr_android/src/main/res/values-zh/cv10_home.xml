@@ -18,7 +18,9 @@
     <string name="desk_readyhelp">选择已安装的 XR 应用，或打开眼镜内的 3D 启动器。</string>
     <string name="desk_connection">连接状态</string>
     <string name="desk_runtime">当前运行时</string>
-    <string name="desk_panel">眼镜显示</string>
+    <string name="desk_panel">CV10 协商输出</string>
+    <string name="desk_panel_mode">%1$d × %2$d @ %3$s Hz</string>
+    <string name="desk_panel_waiting">未检测到外显</string>
     <string name="desk_absent">未连接</string>
     <string name="desk_granted">已授权</string>
     <string name="desk_denied">待授权</string>

@@ -26,6 +26,7 @@ import org.freedesktop.monado.android_common.Cv10UsbAccess
 import org.freedesktop.monado.auxiliary.MonadoView
 import org.freedesktop.monado.auxiliary.Cv10DisplayPortDiagnostics
 import org.freedesktop.monado.auxiliary.Cv10RefreshLease
+import java.text.NumberFormat
 import java.util.concurrent.Executors
 import javax.inject.Inject
 import org.freedesktop.monado.openxr_runtime.R.string as S
@@ -253,6 +254,14 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private fun device() {
         val glass = Cv10UsbAccess.find(usb)
         val panel = MonadoView.findCv10(this)
+        val mode = panel?.mode
+        val output = mode?.let {
+            val hz = NumberFormat.getNumberInstance(resources.configuration.locales[0]).apply {
+                maximumFractionDigits = 2
+                isGroupingUsed = false
+            }.format(it.refreshRate)
+            getString(S.desk_panel_mode, it.physicalWidth, it.physicalHeight, hz)
+        } ?: getString(S.desk_panel_waiting)
         val allowed = glass != null && usb.hasPermission(glass)
         val overlayAllowed = Settings.canDrawOverlays(this)
         val refresh = refreshUi.summary()
@@ -261,10 +270,11 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             promptedGlass = glass.deviceId
             Cv10UsbAccess.request(this,usb,glass)
         }
-        val state = listOf(overlayAllowed,refresh,checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,panel?.mode?.modeId).joinToString("|")
+        val state = listOf(overlayAllowed,refresh,checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,output).joinToString("|")
         if (state == displayedStatus && page.childCount > 0) return
         displayedStatus = state
         page.removeAllViews(); heading(S.desk_device)
+        line(getString(S.desk_panel) + " · " + output, page)
         deviceCards = LinearLayout(this).apply { orientation = if (resources.configuration.screenWidthDp >= 720) 0 else 1 }
         page.addView(deviceCards)
         when {
@@ -291,7 +301,6 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         deviceCards.addView(readings,deviceColumn())
         readings.addView(TextView(this).apply { setText(S.desk_connection); textSize=20f; setTypeface(typeface,1) })
         line("USB · "+getString(if (allowed) S.desk_granted else if (glass != null) S.desk_denied else S.desk_absent),readings)
-        line(getString(S.desk_panel)+" · "+(panel?.let { it.mode.let { m -> "${m.physicalWidth} × ${m.physicalHeight} · ${m.refreshRate.toInt()} Hz" } } ?: getString(S.desk_absent)),readings)
         line(getString(S.desk_runtime)+" · "+(if (!checked) getString(S.desk_check) else if (active==packageName) getString(R.string.app_name) else active ?: getString(S.desk_none)),readings)
         button(getString(S.desk_refresh) + " · " + refresh) { refreshUi.choose() }
         button(getString(S.desk_allowoverlay) + " · " + getString(if (overlayAllowed) S.desk_granted else S.desk_denied)) {
