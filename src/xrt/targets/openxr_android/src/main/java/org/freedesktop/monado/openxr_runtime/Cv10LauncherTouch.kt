@@ -2,38 +2,24 @@
 
 package org.freedesktop.monado.openxr_runtime
 
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.Surface
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import kotlin.math.abs
 
-/** Turns the foreground phone into a pointer. The menu spans [-1, 1], with right and down positive. */
-internal class Cv10LaserInput(
+/** Recognizes launcher navigation gestures on the portrait phone surface. */
+internal class Cv10LauncherTouch(
     private val view: View,
-    private val onAim: (Float, Float) -> Unit,
     private val onConfirm: () -> Unit,
     private val onBack: () -> Unit,
     private val onHome: () -> Unit,
     private val onRecenter: () -> Unit,
     private val onPage: (Int) -> Unit,
-) : View.OnTouchListener, SensorEventListener {
-    private val sensors = view.context.getSystemService(SensorManager::class.java)
-    private val rotationSensor = sensors?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-        ?: sensors?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+) : View.OnTouchListener {
     private val density = view.resources.displayMetrics.density
-    private val orientation = Cv10PhoneOrientation()
-
-    private var running = false
-    private var aimX = 0f
-    private var aimY = 0f
 
     private enum class Zone { POINTER, LEFT, RIGHT, RECENTER, SYSTEM }
 
@@ -61,46 +47,12 @@ internal class Cv10LaserInput(
         }
     }
 
-    fun start() {
-        if (running) return
-        running = true
-        rotationSensor?.let { sensors?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-        updateAim(0f, 0f)
-    }
-
-    fun stop() {
-        if (!running) return
-        running = false
-        sensors?.unregisterListener(this)
-        orientation.reset()
-        cancelTouch()
-    }
-
-    fun confirm() = onConfirm()
-
-    fun recenter() {
-        orientation.center()
-        updateAim(0f, 0f)
+    private fun recenter() {
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         onRecenter()
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-
-    override fun onSensorChanged(event: SensorEvent) {
-        if (!running) return
-        if (orientation.update(event.values, view.display?.rotation ?: Surface.ROTATION_0)) {
-            updateAim(0f, 0f)
-            return
-        }
-        val targetX = orientation.yaw / 0.52f
-        // Elevation increases upward while menu Y increases downward.
-        val targetY = -orientation.pitch / 0.40f
-        updateAim(aimX + (targetX - aimX) * 0.35f, aimY + (targetY - aimY) * 0.35f)
-    }
-
     override fun onTouch(v: View, event: MotionEvent): Boolean {
-        if (!running) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 cancelTouch()
@@ -109,7 +61,6 @@ internal class Cv10LaserInput(
                 zone = zoneFor(downX, downY)
                 if (zone == Zone.SYSTEM) return true
                 finger = event.getPointerId(0)
-                aimByTouch(downX, downY)
             }
             MotionEvent.ACTION_MOVE -> {
                 val index = event.findPointerIndex(finger)
@@ -132,7 +83,7 @@ internal class Cv10LaserInput(
                         val duration = event.eventTime - event.downTime
                         if (!pointerMoved && duration < ViewConfiguration.getLongPressTimeout()) {
                             // Standard Android also delivers legitimate taps with no MOVE.
-                            if (!v.performClick()) confirm()
+                            if (!v.performClick()) onConfirm()
                         } else {
                             val regions = gestureRegions()
                             val dx = (event.x - downX) / (0.90f * regions.width)
@@ -201,10 +152,7 @@ internal class Cv10LaserInput(
         val dx = x - downX
         val dy = y - downY
         when (zone) {
-            Zone.POINTER -> {
-                pointerMoved = pointerMoved || abs(dx) >= 5f || abs(dy) >= 5f
-                aimByTouch(x, y)
-            }
+            Zone.POINTER -> pointerMoved = pointerMoved || abs(dx) >= 5f || abs(dy) >= 5f
             Zone.RECENTER -> if (homeStart == 0L && -dy >= 40f && -dy > abs(dx)) {
                 homeStart = eventTime
                 view.postDelayed(finishHomePress, Cv10ControllerLauncherInput.HOME_HOLD_MILLIS)
@@ -215,18 +163,7 @@ internal class Cv10LaserInput(
         }
     }
 
-    private fun aimByTouch(x: Float, y: Float) {
-        if (orientation.hasSample || zone != Zone.POINTER || view.width <= 0 || view.height <= 0) return
-        updateAim((2 * x / view.width - 1).coerceIn(-1f, 1f), (2 * y / view.height - 1).coerceIn(-1f, 1f))
-    }
-
-    private fun updateAim(x: Float, y: Float) {
-        aimX = x
-        aimY = y
-        onAim(x, y)
-    }
-
-    private fun cancelTouch() {
+    fun cancelTouch() {
         finger = MotionEvent.INVALID_POINTER_ID
         pointerMoved = false
         homeStart = 0

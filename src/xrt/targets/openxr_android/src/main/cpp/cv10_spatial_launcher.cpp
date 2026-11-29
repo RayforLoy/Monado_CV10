@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "cv10_launcher_pointer.hpp"
+#include "cv10_launcher_models.hpp"
 
 namespace {
 
@@ -77,15 +78,6 @@ monotonic_ns()
 	return static_cast<int64_t>(now.tv_sec) * 1'000'000'000 + now.tv_nsec;
 }
 
-// Matches LauncherControllerMode in Cv10SpatialLauncherActivity.kt.
-enum class ControllerMode : jint
-{
-	Phone,
-	Cf20,
-	Cf20Waiting,
-	PhoneFallback,
-};
-
 constexpr char vertex_shader[] = R"(#version 300 es
 out vec2 uv;
 void main() {
@@ -96,17 +88,24 @@ void main() {
 )";
 
 constexpr char scene_vertex_shader[] = R"(#version 300 es
+layout(location = 0) in vec3 modelVertex;
+layout(location = 1) in vec3 modelColor;
 uniform vec3 vertices[4];
 uniform vec3 eye;
 uniform vec4 inverseRotation;
 uniform vec4 fovTangents;
+uniform vec3 modelPosition;
+uniform vec4 modelOrientation;
 uniform highp int material;
 out vec2 uv;
+out vec3 meshColor;
+vec3 rotateBy(vec4 q, vec3 v) {
+    vec3 t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
 void main() {
-    vec3 vertex = vertices[gl_VertexID] - eye;
-    vec3 axis = inverseRotation.xyz;
-    vec3 t = 2.0 * cross(axis, vertex);
-    vec3 view = vertex + inverseRotation.w * t + cross(axis, t);
+    vec3 vertex = material == 3 ? modelPosition + rotateBy(modelOrientation, modelVertex) : vertices[gl_VertexID];
+    vec3 view = rotateBy(inverseRotation, vertex - eye);
     vec2 range = fovTangents.yw - fovTangents.xz;
     vec2 shift = fovTangents.yw + fovTangents.xz;
     const float nearPlane = 0.035;
@@ -116,12 +115,14 @@ void main() {
                        ((farPlane + nearPlane) * depth - 2.0 * farPlane * nearPlane) / (farPlane - nearPlane), depth);
     vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
     uv = material == 1 ? corner.yx : vec2(corner.x, 1.0 - corner.y);
+    meshColor = modelColor;
 }
 )";
 
 constexpr char scene_fragment_shader[] = R"(#version 300 es
 precision highp float;
 in vec2 uv;
+in vec3 meshColor;
 uniform sampler2D panel;
 uniform highp int material;
 out vec4 color;
@@ -130,12 +131,14 @@ void main() {
         color = vec4(texture(panel, uv).rgb, 1.0);
     } else if (material == 1) {
         color = vec4(1.0, 1.0, 1.0, mix(153.0, 26.0, uv.x) / 255.0);
-    } else {
+    } else if (material == 2) {
         float radius = length(uv - 0.5);
         float feather = max(0.006, fwidth(radius) * 0.5);
         float outer = 1.0 - smoothstep(0.232 - feather, 0.232 + feather, radius);
         float inner = smoothstep(0.107 - feather, 0.107 + feather, radius);
         color = vec4(1.0, 1.0, 1.0, outer * inner);
+    } else {
+        color = vec4(meshColor, 1.0);
     }
 }
 )";
@@ -145,6 +148,7 @@ enum class SceneMaterial : GLint
 	Panel,
 	Beam,
 	Ring,
+	Model,
 };
 
 constexpr char capture_shader[] = R"(#version 300 es
@@ -240,13 +244,10 @@ public:
 		stop_method = env->GetMethodID(cls, "shouldStop", "()Z");
 		ready_method = env->GetMethodID(cls, "updateReady", "(Z)V");
 		panel_method = env->GetMethodID(cls, "takePanel", "()Landroid/graphics/Bitmap;");
-		aim_method = env->GetMethodID(cls, "aimBits", "()J");
 		recenter_method = env->GetMethodID(cls, "recenterGeneration", "()I");
 		pointer_target_method = env->GetMethodID(cls, "pointerTarget", "(FF)Z");
-		pointer_click_method = env->GetMethodID(cls, "pointerClick", "(FFZ)V");
-		phone_click_method = env->GetMethodID(cls, "takePhoneClick", "()Z");
+		pointer_click_method = env->GetMethodID(cls, "pointerClick", "(FF)V");
 		controller_back_method = env->GetMethodID(cls, "controllerBack", "()V");
-		controller_mode_method = env->GetMethodID(cls, "controllerMode", "()I");
 		env->DeleteLocalRef(cls);
 	}
 
@@ -268,16 +269,6 @@ public:
 		return env->CallObjectMethod(state, panel_method);
 	}
 
-	void
-	read_aim(float &x, float &y) const
-	{
-		const auto bits = static_cast<uint64_t>(env->CallLongMethod(state, aim_method));
-		const uint32_t x_bits = static_cast<uint32_t>(bits >> 32);
-		const uint32_t y_bits = static_cast<uint32_t>(bits);
-		std::memcpy(&x, &x_bits, sizeof(x));
-		std::memcpy(&y, &y_bits, sizeof(y));
-	}
-
 	jint
 	recenter_generation() const
 	{
@@ -291,27 +282,15 @@ public:
 	}
 
 	void
-	pointer_click(float x, float y, bool phone) const
+	pointer_click(float x, float y) const
 	{
-		env->CallVoidMethod(state, pointer_click_method, x, y, static_cast<jboolean>(phone));
-	}
-
-	bool
-	take_phone_click() const
-	{
-		return env->CallBooleanMethod(state, phone_click_method);
+		env->CallVoidMethod(state, pointer_click_method, x, y);
 	}
 
 	void
 	controller_back() const
 	{
 		env->CallVoidMethod(state, controller_back_method);
-	}
-
-	ControllerMode
-	controller_mode() const
-	{
-		return static_cast<ControllerMode>(env->CallIntMethod(state, controller_mode_method));
 	}
 
 	JNIEnv *const env;
@@ -321,13 +300,10 @@ private:
 	jmethodID stop_method = nullptr;
 	jmethodID ready_method = nullptr;
 	jmethodID panel_method = nullptr;
-	jmethodID aim_method = nullptr;
 	jmethodID recenter_method = nullptr;
 	jmethodID pointer_target_method = nullptr;
 	jmethodID pointer_click_method = nullptr;
-	jmethodID phone_click_method = nullptr;
 	jmethodID controller_back_method = nullptr;
-	jmethodID controller_mode_method = nullptr;
 };
 
 class AndroidStream
@@ -770,14 +746,15 @@ public:
 			                    streamed_frames, reused_frames, copied_frames);
 		}
 		capture.stop();
+		controller_models.reset();
 		if (swapchain != XR_NULL_HANDLE) {
 			xrDestroySwapchain(swapchain);
 		}
 		if (view_space != XR_NULL_HANDLE) {
 			xrDestroySpace(view_space);
 		}
-		if (controller_space != XR_NULL_HANDLE) {
-			xrDestroySpace(controller_space);
+		for (auto space : controller_spaces) {
+			if (space != XR_NULL_HANDLE) xrDestroySpace(space);
 		}
 		if (local_space != XR_NULL_HANDLE) {
 			xrDestroySpace(local_space);
@@ -874,18 +851,27 @@ private:
 		const bool request_warp = capture_cv10_optics && use_bundled_runtime &&
 		                          __system_property_get("debug.cv10.pocket_atw", warp_setting) > 0 &&
 		                          std::strcmp(warp_setting, "1") == 0;
-		if (request_trace || request_warp) {
+		bool timespec_enabled = false;
+		bool model_extensions = false;
+		if (!capture || request_trace || request_warp) {
 			uint32_t count = 0;
 			if (XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr))) {
 				std::vector<XrExtensionProperties> available(count, {XR_TYPE_EXTENSION_PROPERTIES});
 				if (XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, count, &count,
 				                                                        available.data()))) {
-					for (const auto &extension : available) {
-						if (std::strcmp(extension.extensionName,
-						                XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME) == 0) {
-							extensions.push_back(XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME);
-							break;
-						}
+					const auto supports = [&](const char *name) {
+						return std::any_of(available.begin(), available.end(), [name](const auto &extension) {
+							return std::strcmp(extension.extensionName, name) == 0;
+						});
+					};
+					timespec_enabled = (request_trace || request_warp) &&
+					                   supports(XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME);
+					if (timespec_enabled) extensions.push_back(XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME);
+					model_extensions = !capture && supports(XR_EXT_RENDER_MODEL_EXTENSION_NAME) &&
+					                   supports(XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME);
+					if (model_extensions) {
+						extensions.push_back(XR_EXT_RENDER_MODEL_EXTENSION_NAME);
+						extensions.push_back(XR_EXT_INTERACTION_RENDER_MODEL_EXTENSION_NAME);
 					}
 				}
 			}
@@ -913,13 +899,14 @@ private:
 			result = xrCreateInstance(&instance_info, &instance);
 		}
 		check(result, "xrCreateInstance");
-		if (extensions.size() > 2 && request_trace) {
+		if (model_extensions) controller_models.initialize(instance);
+		if (timespec_enabled && request_trace) {
 			PFN_xrVoidFunction convert = nullptr;
 			if (XR_SUCCEEDED(xrGetInstanceProcAddr(instance, "xrConvertTimeToTimespecTimeKHR", &convert))) {
 				convert_time = reinterpret_cast<PFN_xrConvertTimeToTimespecTimeKHR>(convert);
 			}
 		}
-		if (extensions.size() > 2 && request_warp) {
+		if (timespec_enabled && request_warp) {
 			PFN_xrVoidFunction convert = nullptr;
 			if (XR_SUCCEEDED(xrGetInstanceProcAddr(instance, "xrConvertTimespecTimeToTimeKHR", &convert))) {
 				convert_from_monotonic = reinterpret_cast<PFN_xrConvertTimespecTimeToTimeKHR>(convert);
@@ -1152,49 +1139,63 @@ private:
 			check(xrStringToPath(instance, name, &result), "xrStringToPath");
 			return result;
 		};
-		const XrPath hand = path("/user/hand/right");
+		const std::array<std::string, 2> hands{"/user/hand/left", "/user/hand/right"};
+		for (size_t hand = 0; hand < hands.size(); ++hand) {
+			controller_hands[hand] = path(hands[hand].c_str());
+		}
 		const auto create = [&](XrActionType type, const char *name, const char *label, XrAction &action) {
 			XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
 			info.actionType = type;
 			std::snprintf(info.actionName, sizeof(info.actionName), "%s", name);
 			std::snprintf(info.localizedActionName, sizeof(info.localizedActionName), "%s", label);
-			info.countSubactionPaths = 1;
-			info.subactionPaths = &hand;
+			info.countSubactionPaths = controller_hands.size();
+			info.subactionPaths = controller_hands.data();
 			check(xrCreateAction(controller_actions, &info, &action), "xrCreateAction");
 		};
 		create(XR_ACTION_TYPE_POSE_INPUT, "aim", "Aim", controller_pose);
 		create(XR_ACTION_TYPE_BOOLEAN_INPUT, "select", "Select", controller_select);
 		create(XR_ACTION_TYPE_BOOLEAN_INPUT, "back", "Back", controller_menu);
 
-		const XrActionSuggestedBinding inputs[] = {
-		    {controller_pose, path("/user/hand/right/input/aim/pose")},
-		    {controller_select, path("/user/hand/right/input/select/click")},
-		    {controller_menu, path("/user/hand/right/input/menu/click")},
+		const auto suggest = [&](const char *profile, const char *select, const char *left_back,
+		                         const char *right_back) {
+			std::vector<XrActionSuggestedBinding> inputs;
+			for (size_t hand = 0; hand < hands.size(); ++hand) {
+				inputs.push_back({controller_pose, path((hands[hand] + "/input/aim/pose").c_str())});
+				inputs.push_back({controller_select, path((hands[hand] + select).c_str())});
+				inputs.push_back({controller_menu, path((hands[hand] + (hand == 0 ? left_back : right_back)).c_str())});
+			}
+			XrInteractionProfileSuggestedBinding bindings{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+			bindings.interactionProfile = path(profile);
+			bindings.countSuggestedBindings = inputs.size();
+			bindings.suggestedBindings = inputs.data();
+			return xrSuggestInteractionProfileBindings(instance, &bindings);
 		};
-		XrInteractionProfileSuggestedBinding bindings{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-		bindings.interactionProfile = path("/interaction_profiles/khr/simple_controller");
-		bindings.countSuggestedBindings = sizeof(inputs) / sizeof(inputs[0]);
-		bindings.suggestedBindings = inputs;
-		check(xrSuggestInteractionProfileBindings(instance, &bindings), "xrSuggestInteractionProfileBindings");
+		const XrResult simple = suggest("/interaction_profiles/khr/simple_controller", "/input/select/click",
+		                                "/input/menu/click", "/input/menu/click");
+		const XrResult touch = suggest("/interaction_profiles/oculus/touch_controller", "/input/trigger/value",
+		                               "/input/menu/click", "/input/b/click");
+		if (XR_FAILED(simple) && XR_FAILED(touch)) check(simple, "xrSuggestInteractionProfileBindings");
 
-		XrActionSpaceCreateInfo aim_space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
-		aim_space.action = controller_pose;
-		aim_space.subactionPath = hand;
-		aim_space.poseInActionSpace.orientation.w = 1.0f;
-		check(xrCreateActionSpace(session, &aim_space, &controller_space), "xrCreateActionSpace");
+		for (size_t hand = 0; hand < hands.size(); ++hand) {
+			XrActionSpaceCreateInfo aim_space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+			aim_space.action = controller_pose;
+			aim_space.subactionPath = controller_hands[hand];
+			aim_space.poseInActionSpace.orientation.w = 1.0f;
+			check(xrCreateActionSpace(session, &aim_space, &controller_spaces[hand]), "xrCreateActionSpace");
+		}
 		XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
 		attach.countActionSets = 1;
 		attach.actionSets = &controller_actions;
 		check(xrAttachSessionActionSets(session, &attach), "xrAttachSessionActionSets");
-		controller_hand = hand;
+		controller_attached = true;
 	}
 
 	XrActionStateBoolean
-	read_controller_button(XrAction action)
+	read_controller_button(XrAction action, XrPath hand)
 	{
 		XrActionStateGetInfo request{XR_TYPE_ACTION_STATE_GET_INFO};
 		request.action = action;
-		request.subactionPath = controller_hand;
+		request.subactionPath = hand;
 		XrActionStateBoolean button{XR_TYPE_ACTION_STATE_BOOLEAN};
 		if (XR_FAILED(xrGetActionStateBoolean(session, &request, &button))) {
 			button.isActive = XR_FALSE;
@@ -1202,107 +1203,57 @@ private:
 		return button;
 	}
 
-	Aim
-	arm_aim(PointerSource source, XrVector3f head, XrQuaternionf rotation) const
+	std::array<std::optional<Pointer>, 2>
+	update_pointers(XrTime time)
 	{
-		const auto arm_offset = rotate(anchor.orientation, {0.20f, -0.30f, -0.35f});
-		const auto forward = unit(anchor.position - anchor_origin - arm_offset);
-		const auto right = unit(cross(forward, rotate(anchor.orientation, {0.0f, 1.0f, 0.0f})));
-		const auto up = cross(right, forward);
-		const auto to_local = [&](XrVector3f axis) {
-			const auto v = rotate(rotation, axis);
-			return right * v.x + up * v.y - forward * v.z;
-		};
-		return {source, head + arm_offset, to_local({0, 0, -1}), to_local({0, 1, 0})};
-	}
-
-	std::optional<Aim>
-	controller_aim(XrTime time, XrVector3f head, bool &clicked)
-	{
-		const auto mode = state.controller_mode();
-		if (mode != controller_mode) {
-			controller_buttons_armed = false;
-			controller_calibrated = false;
-			controller_mode = mode;
-		}
-		if (controller_hand == XR_NULL_PATH || !focused) {
-			controller_calibrated = false;
-			controller_buttons_armed = false;
-			return std::nullopt;
-		}
-		const XrActiveActionSet active{controller_actions, controller_hand};
+		std::array<std::optional<Pointer>, 2> pointers;
+		if (!focused || !controller_attached) return pointers;
+		const XrActiveActionSet active{controller_actions, XR_NULL_PATH};
 		XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
 		sync.countActiveActionSets = 1;
 		sync.activeActionSets = &active;
 		if (xrSyncActions(session, &sync) != XR_SUCCESS) {
-			controller_calibrated = false;
-			controller_buttons_armed = false;
-			return std::nullopt;
+			controller_buttons_armed.fill(false);
+			return pointers;
 		}
-		XrSpaceLocation aim{XR_TYPE_SPACE_LOCATION};
-		if (XR_FAILED(xrLocateSpace(controller_space, local_space, time, &aim)) ||
-		    (aim.locationFlags & XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT) == 0) {
-			controller_calibrated = false;
-			controller_buttons_armed = false;
-			return std::nullopt;
+		controller_models.update(session, local_space, time, controller_hands);
+		bool delivered = false;
+		constexpr XrSpaceLocationFlags usable = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+		                                       XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
+		                                       XR_SPACE_LOCATION_POSITION_VALID_BIT;
+		for (size_t hand = 0; hand < pointers.size(); ++hand) {
+			XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+			if (XR_FAILED(xrLocateSpace(controller_spaces[hand], local_space, time, &location)) ||
+			    (location.locationFlags & usable) != usable) {
+				controller_buttons_armed[hand] = false;
+				continue;
+			}
+			const auto select = read_controller_button(controller_select, controller_hands[hand]);
+			const auto back = read_controller_button(controller_menu, controller_hands[hand]);
+			const bool select_down = select.isActive && select.currentState;
+			const bool back_down = back.isActive && back.currentState;
+			auto &armed = controller_buttons_armed[hand];
+			if (!select.isActive && !back.isActive) {
+				armed = false;
+			} else if (!select_down && !back_down) {
+				// Discard a button already held when the session or hand becomes active.
+				armed = true;
+			}
+			const Aim aim{location.pose.position, rotate(location.pose.orientation, {0, 0, -1})};
+			auto hit = intersect_panel(aim, anchor, panel_width_m, panel_height_m);
+			hit.valid = hit.valid && state.pointer_target(hit.x, hit.y);
+			if (armed && !delivered) {
+				if (back_down && back.changedSinceLastSync) {
+					state.controller_back();
+					delivered = true;
+				} else if (select_down && select.changedSinceLastSync && hit.valid) {
+					state.pointer_click(hit.x, hit.y);
+					delivered = true;
+				}
+			}
+			pointers[hand] = pointer_geometry(aim, hit);
 		}
-		const bool kit = (aim.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) != 0;
-		if (!kit && controller_mode != ControllerMode::Cf20) {
-			return std::nullopt;
-		}
-		const auto select = read_controller_button(controller_select);
-		const auto back = read_controller_button(controller_menu);
-		if (!select.isActive && !back.isActive) {
-			controller_buttons_armed = false;
-		} else if (!select.currentState && !back.currentState) {
-			// Discard a button already held when focus or the controller connection returns.
-			controller_buttons_armed = true;
-		}
-		if (controller_buttons_armed && back.isActive && back.changedSinceLastSync && back.currentState) {
-			state.controller_back();
-			return std::nullopt;
-		}
-		clicked = controller_buttons_armed && select.isActive && select.changedSinceLastSync && select.currentState;
-		const auto q = aim.pose.orientation;
-		if (kit) {
-			return Aim{PointerSource::Kit, aim.pose.position, rotate(q, {0, 0, -1}), rotate(q, {0, 1, 0})};
-		}
-		if (!controller_calibrated) {
-			controller_center = q;
-			controller_calibrated = true;
-			__android_log_print(ANDROID_LOG_INFO, tag, "OpenXR controller aim acquired and centered");
-		}
-		return arm_aim(PointerSource::Cf20, head, multiply(conjugate(controller_center), q));
-	}
-
-	std::optional<Pointer>
-	update_pointer(XrTime time, XrVector3f head)
-	{
-		bool clicked = false;
-		auto aim = controller_aim(time, head, clicked);
-		const bool phone_click = state.take_phone_click();
-		if (!aim && focused &&
-		    (controller_mode == ControllerMode::Phone || controller_mode == ControllerMode::PhoneFallback)) {
-			float x = 0.0f;
-			float y = 0.0f;
-			state.read_aim(x, y);
-			// Cv10LaserInput reports yaw / 0.52 and downward pitch / 0.40.
-			const float yaw = -x * 0.52f * 0.5f;
-			const float pitch = -y * 0.40f * 0.5f;
-			const XrQuaternionf q = multiply({0, std::sin(yaw), 0, std::cos(yaw)},
-			                                {std::sin(pitch), 0, 0, std::cos(pitch)});
-			aim = arm_aim(PointerSource::Phone, head, q);
-			clicked = phone_click;
-		}
-		if (!aim) {
-			return std::nullopt;
-		}
-		auto hit = intersect_panel(*aim, anchor, panel_width_m, panel_height_m);
-		hit.valid = hit.valid && state.pointer_target(hit.x, hit.y);
-		if (clicked && hit.valid) {
-			state.pointer_click(hit.x, hit.y, aim->source == PointerSource::Phone);
-		}
-		return pointer_geometry(*aim, hit);
+		return pointers;
 	}
 
 	void
@@ -1346,6 +1297,8 @@ private:
 			rotation_uniform = glGetUniformLocation(program, "inverseRotation");
 			fov_uniform = glGetUniformLocation(program, "fovTangents");
 			material_uniform = glGetUniformLocation(program, "material");
+			model_position_uniform = glGetUniformLocation(program, "modelPosition");
+			model_orientation_uniform = glGetUniformLocation(program, "modelOrientation");
 			glGenRenderbuffers(1, &scene_depth);
 			glBindRenderbuffer(GL_RENDERBUFFER, scene_depth);
 			glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, scene_width, scene_eye_size);
@@ -1368,6 +1321,9 @@ private:
 			if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
 				return false;
 			}
+			if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_RENDER_MODELS_CHANGED_EXT) {
+				controller_models.mark_changed();
+			}
 			if (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
 				continue;
 			}
@@ -1377,6 +1333,7 @@ private:
 			}
 			__android_log_print(ANDROID_LOG_INFO, tag, "OpenXR session state %d", changed.state);
 			focused = changed.state == XR_SESSION_STATE_FOCUSED;
+			if (!focused) controller_buttons_armed.fill(false);
 			state.set_ready(focused);
 			switch (changed.state) {
 			case XR_SESSION_STATE_READY: {
@@ -1427,10 +1384,8 @@ private:
 		anchor.position = {origin.x - distance * std::sin(yaw) * std::cos(pitch),
 		                   origin.y + distance * std::sin(pitch),
 		                   origin.z - distance * std::cos(yaw) * std::cos(pitch)};
-		anchor_origin = origin;
 		anchor_valid = true;
 		recent_generation = generation;
-		controller_calibrated = false;
 		if (capture_world_anchored) {
 			__android_log_print(ANDROID_LOG_INFO, tag, "Anchored Pocket XR canvas (recenter %d)", generation);
 		} else if (generation != 0) {
@@ -1571,8 +1526,7 @@ private:
 		if (count != 2 || (view_state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) == 0) {
 			return false;
 		}
-		const auto head = (views[0].pose.position + views[1].pose.position) * 0.5f;
-		const auto pointer = update_pointer(time, head);
+		const auto pointers = update_pointers(time);
 		const auto panel_right = rotate(anchor.orientation, {panel_width_m * 0.5f, 0, 0});
 		const auto panel_up = rotate(anchor.orientation, {0, panel_height_m * 0.5f, 0});
 
@@ -1595,8 +1549,12 @@ private:
 			glEnable(GL_CULL_FACE);
 			draw_quad(SceneMaterial::Panel, anchor.position, panel_right, panel_up);
 			glDisable(GL_CULL_FACE);
-			if (pointer) {
-				draw_pointer(*pointer, p);
+			if (focused) {
+				glUniform1i(material_uniform, static_cast<GLint>(SceneMaterial::Model));
+				controller_models.draw(model_position_uniform, model_orientation_uniform);
+			}
+			for (const auto &pointer : pointers) {
+				if (pointer) draw_pointer(*pointer, p);
 			}
 			auto &projection = projection_views[eye];
 			projection = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
@@ -1846,12 +1804,15 @@ private:
 	XrSession session = XR_NULL_HANDLE;
 	XrSpace local_space = XR_NULL_HANDLE;
 	XrSpace view_space = XR_NULL_HANDLE;
+	bool controller_attached = false;
 	XrActionSet controller_actions = XR_NULL_HANDLE;
 	XrAction controller_pose = XR_NULL_HANDLE;
 	XrAction controller_select = XR_NULL_HANDLE;
 	XrAction controller_menu = XR_NULL_HANDLE;
-	XrSpace controller_space = XR_NULL_HANDLE;
-	XrPath controller_hand = XR_NULL_PATH;
+	std::array<XrPath, 2> controller_hands{};
+	std::array<XrSpace, 2> controller_spaces{};
+	std::array<bool, 2> controller_buttons_armed{};
+	ControllerModels controller_models;
 	XrSwapchain swapchain = XR_NULL_HANDLE;
 	XrViewConfigurationType view_configuration = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 	uint32_t projection_count = 2;
@@ -1859,14 +1820,9 @@ private:
 	XrEnvironmentBlendMode blend_mode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
 	std::vector<XrSwapchainImageOpenGLESKHR> images;
 	XrPosef anchor{};
-	XrVector3f anchor_origin{};
 	bool anchor_valid = false;
 	bool running = false;
 	bool focused = false;
-	XrQuaternionf controller_center{};
-	ControllerMode controller_mode = ControllerMode::Phone;
-	bool controller_buttons_armed = false;
-	bool controller_calibrated = false;
 	jint recent_generation = 0;
 	EGLDisplay display = EGL_NO_DISPLAY;
 	EGLContext context = EGL_NO_CONTEXT;
@@ -1882,6 +1838,8 @@ private:
 	GLint rotation_uniform = -1;
 	GLint fov_uniform = -1;
 	GLint material_uniform = -1;
+	GLint model_position_uniform = -1;
+	GLint model_orientation_uniform = -1;
 	GLint transform_uniform = -1;
 	GLint source_rect_uniform = -1;
 };
