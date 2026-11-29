@@ -37,6 +37,11 @@
     <string name="cv10_brightness_retry">重试</string>
     <string name="cv10_brightness_done">完成</string>
     <string name="desk_input">手柄与输入</string>
+    <string name="cv10_aim_pitch_title">手柄激光角度</string>
+    <string name="cv10_aim_pitch_description">正数上仰，负数下压。设为 0° 时，CF20 指向手柄正前方，手机沿机身指向屏幕顶边。</string>
+    <string name="cv10_aim_pitch_cf20">CF20 角度（°）</string>
+    <string name="cv10_aim_pitch_phone">手机角度（°）</string>
+    <string name="cv10_aim_pitch_error">请输入 −90° 到 +90° 之间的角度。</string>
     <string name="cv10_pose_settings">CF20 姿态处理</string>
     <string name="cv10_pose_back">返回手柄与输入</string>
     <string name="cv10_pose_interpolation">300 Hz 姿态插值</string>
@@ -56,6 +61,12 @@
     <string name="desk_hold">持续保持高刷</string>
     <string name="desk_restore">恢复之前的最低刷新率</string>
     <string name="desk_shizuku">配置 Shizuku</string>
+    <string name="desk_system_services">系统服务</string>
+    <string name="desk_setup_all">通过 Shizuku 一键授权</string>
+    <string name="desk_setup_busy">正在配置系统服务…</string>
+    <string name="desk_setup_help">启用手机音量键、应用上层显示和持续高刷。持续高刷可能增加日常耗电。</string>
+    <string name="desk_setup_incomplete">请在设备首页逐项完成以下设置。\n%1$s</string>
+    <string name="desk_rate_applying">正在启用高刷…</string>
     <string name="desk_shhelp">安装 Shizuku 13 或更高版本，通过无线调试启动服务，并授权 Monado CV10。</string>
     <string name="desk_sample">获取测试样例</string>
     <string name="desk_manage">手机手柄与左右手</string>
@@ -89,7 +100,6 @@
     <string name="desk_empty_xr">尚未安装 XR 应用</string>
     <string name="desk_model_done">模型已导入，重新打开 XR 应用即可使用。</string>
     <string name="desk_slow">运行时管理器响应较慢，可打开管理器检查当前选择。</string>
-    <string name="desk_back_display">‹  显示与画质</string>
     <string name="desk_back_settings">‹  设置</string>
     <string name="desk_cable_update">原装线固件更新</string>
     <string name="desk_overlay_manual">请在系统设置的「特殊应用权限」中打开「显示在其他应用上层」。</string>

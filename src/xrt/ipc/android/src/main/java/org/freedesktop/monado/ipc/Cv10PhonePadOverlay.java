@@ -16,6 +16,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import org.freedesktop.monado.auxiliary.Cv10PhonePadHost;
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
+import org.freedesktop.monado.auxiliary.Cv10VrRecording;
 
 /** Gives NativeActivity clients a phone input window owned by the runtime. */
 final class Cv10PhonePadOverlay {
@@ -85,6 +86,10 @@ final class Cv10PhonePadOverlay {
                         }
                         @Override public void recenter() { host.recenter(owner); }
                         @Override public void screenshot() { screenshot.run(); }
+                        @Override public int recordingLabel() {
+                            return Cv10VrRecording.buttonEnabled() ? Cv10VrRecording.buttonLabel() : 0;
+                        }
+                        @Override public void toggleRecording() { owner.toggleRecordingFromPad(); }
                         @Override public void volume(float fraction) { host.setVolume(owner, fraction); }
                         @Override public void suspend(boolean value) {
                             if (view != null && suspend.test(value)) {

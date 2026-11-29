@@ -3,4 +3,11 @@
     <string name="cv10_capture_unavailable">No CV10 image to capture</string>
     <string name="cv10_capture_saved">CV10 screenshot saved</string>
     <string name="cv10_capture_failed">Could not save CV10 screenshot</string>
+    <string name="cv10_video_start">Record headset</string>
+    <string name="cv10_video_stop">Stop recording</string>
+    <string name="cv10_video_cancel">Cancel scheduled recording</string>
+    <string name="cv10_video_saving">Saving recording…</string>
+    <string name="cv10_video_waiting">Open an OpenXR app to start recording.</string>
+    <string name="cv10_video_saved">Video saved to Movies / Monado CV10</string>
+    <string name="cv10_video_failed">Could not save CV10 recording</string>
 </resources>

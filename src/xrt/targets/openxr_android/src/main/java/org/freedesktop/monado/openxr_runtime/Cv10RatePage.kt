@@ -36,13 +36,20 @@ internal class Cv10RatePage(private val activity: Cv10HomeActivity, private val 
         }
         activity.link("https://shizuku.rikka.app/download/")
     }
-    private fun authorized(action: ()->Unit) {
+    fun runAuthorized(action: ()->Unit) {
         try {
             if (Shizuku.pingBinder() && Shizuku.getVersion()>=13 && Shizuku.getUid()==2000) {
-                if (Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED) action()
-                else if (!Shizuku.shouldShowRequestPermissionRationale()) { next=action; Shizuku.requestPermission(9162) }
-                else { afterSetup = action; setup() }
-                return
+                if (Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED) {
+                    afterSetup = null
+                    action()
+                    return
+                }
+                if (!Shizuku.shouldShowRequestPermissionRationale()) {
+                    afterSetup = null
+                    next = action
+                    Shizuku.requestPermission(9162)
+                    return
+                }
             }
         } catch (_: RuntimeException) { }
         afterSetup = action
@@ -51,22 +58,33 @@ internal class Cv10RatePage(private val activity: Cv10HomeActivity, private val 
 
     fun resume() {
         val action = afterSetup ?: return
-        afterSetup = null
         try {
             if (!Shizuku.pingBinder() || Shizuku.getVersion()<13 || Shizuku.getUid()!=2000) return
-            if (Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED) action()
+            if (Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED) {
+                afterSetup = null
+                action()
+            }
             else if (!Shizuku.shouldShowRequestPermissionRationale()) {
+                afterSetup = null
                 next = action
                 Shizuku.requestPermission(9162)
             }
         } catch (_: RuntimeException) { }
     }
 
+    fun enablePersistentFromSetup(): Boolean {
+        val lease = Lease.get(activity)
+        if (!lease.canEnablePersistent() || prefs.getString(Lease.MANUAL, "") == Lease.RESTORING) return false
+        lease.setManual(true)
+        return true
+    }
+
     fun summary(): String {
         val mode = when {
             prefs.getString(Lease.TRIAL,"") == "testing" -> S.desk_running
             prefs.getString(Lease.MANUAL,"") == Lease.RESTORING -> S.desk_pending
-            !prefs.getString(Lease.MANUAL,"").isNullOrEmpty() -> S.desk_hold
+            prefs.getString(Lease.MANUAL,"") == Lease.HELD -> S.desk_hold
+            !prefs.getString(Lease.MANUAL,"").isNullOrEmpty() -> S.desk_rate_applying
             prefs.getBoolean(Lease.ENABLED,false) -> S.desk_session
             prefs.getBoolean(Lease.PENDING,false) -> S.desk_pending
             else -> S.desk_auto
@@ -94,7 +112,7 @@ internal class Cv10RatePage(private val activity: Cv10HomeActivity, private val 
         dialog.show()
     }
 
-    fun content(line:(String)->Unit, button:(String,()->Unit)->Unit) {
+    private fun content(line:(String)->Unit, button:(String,()->Unit)->Unit) {
         fun label(r:Int) = activity.getString(r)
         val phone=activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY) ?: return
         val mode=phone.mode
@@ -108,12 +126,12 @@ internal class Cv10RatePage(private val activity: Cv10HomeActivity, private val 
         val rate=prefs.getString(Lease.RATE_CHOICE,"120.0")!!
         val pending=prefs.getBoolean(Lease.PENDING,false)
         val active=manual.isNotEmpty() || enabled || pending
-        line(label(when { trial=="testing" -> S.desk_running; manual==Lease.RESTORING || pending && !enabled -> S.desk_pending; manual.isNotEmpty() -> S.desk_hold; enabled -> S.desk_session; else -> S.desk_auto }))
+        line(summary())
         if (rates.isNotEmpty() && Lease.supportedPhone(activity)) line(label(S.desk_rate_scope))
         if (active && trial!="testing") button(label(S.desk_restore)) {
             prefs.edit().putBoolean(Lease.ENABLED,false).apply()
             Lease.get(activity).setManual(false)
-            if (manual.isNotEmpty() || prefs.getBoolean(Lease.PENDING,false)) authorized { Lease.recoverFromHome(activity) }
+            if (manual.isNotEmpty() || prefs.getBoolean(Lease.PENDING,false)) runAuthorized { Lease.recoverFromHome(activity) }
         }
         if (!active && trial!="testing" && rates.isNotEmpty() && Lease.supportedPhone(activity)) {
             val verified=(Lease.knownPhone() && rate=="120.0" || prefs.getString(Lease.VERIFIED,"")==Lease.configuration(activity,rate)) &&
@@ -122,14 +140,14 @@ internal class Cv10RatePage(private val activity: Cv10HomeActivity, private val 
             if (trial=="failed") line(label(S.desk_failed))
             if (verified) {
                 line(label(S.desk_verified)+" · "+rate+" Hz")
-                button(label(S.desk_session)) { authorized { prefs.edit().putBoolean(Lease.ENABLED,true).apply() } }
+                button(label(S.desk_session)) { runAuthorized { prefs.edit().putBoolean(Lease.ENABLED,true).apply() } }
                 button(label(S.desk_hold)) { AlertDialog.Builder(activity).setMessage(S.desk_restorehelp)
-                    .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok) { _,_-> authorized { Lease.get(activity).setManual(true) } }.show() }
+                    .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok) { _,_-> runAuthorized { Lease.get(activity).setManual(true) } }.show() }
             }
             button(label(S.desk_trial)) {
                 val choices=rates.map { "$it Hz" }.toTypedArray()
                 AlertDialog.Builder(activity).setTitle(S.desk_trial).setItems(choices) { _,i ->
-                    authorized { Lease.get(activity).trial(rates[i].toString()) }
+                    runAuthorized { Lease.get(activity).trial(rates[i].toString()) }
                 }.show()
             }
             button(label(S.desk_shizuku),::setup)

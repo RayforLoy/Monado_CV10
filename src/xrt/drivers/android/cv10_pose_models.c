@@ -159,3 +159,30 @@ cv10_cf20_apply_aim_offset(struct xrt_space_relation *hand)
 	math_quat_rotate_vec3(&hand->pose.orientation, &ray_offset, &offset);
 	math_vec3_accum(&offset, &hand->pose.position);
 }
+
+void
+cv10_controller_aim_apply(struct xrt_space_relation *aim,
+                          const struct xrt_quat *grip_orientation,
+                          bool phone,
+                          float pitch_degrees)
+{
+	if ((aim->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT) != 0) {
+		if (phone) {
+			// Top center of the Touch surface in generate_phone_model.py, in model coordinates.
+			const struct xrt_vec3 screen_top = {0, 0.064f, 0.0045f};
+			struct xrt_vec3 offset;
+			math_quat_rotate_vec3(grip_orientation, &screen_top, &offset);
+			math_vec3_accum(&offset, &aim->pose.position);
+		} else {
+			cv10_cf20_apply_aim_offset(aim);
+		}
+	}
+
+	if (pitch_degrees != 0.0f && fabsf(pitch_degrees) <= 90.0f) {
+		const struct xrt_vec3 right = {1, 0, 0};
+		const struct xrt_quat base = aim->pose.orientation;
+		struct xrt_quat pitch;
+		math_quat_from_angle_vector((float)DEG_TO_RAD(pitch_degrees), &right, &pitch);
+		math_quat_rotate(&base, &pitch, &aim->pose.orientation);
+	}
+}

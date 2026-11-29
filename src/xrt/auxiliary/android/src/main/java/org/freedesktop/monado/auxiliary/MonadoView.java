@@ -535,7 +535,10 @@ public class MonadoView extends SurfaceView
             this.height = height;
             currentSurfaceHolderSync.notifyAll();
         }
-        if (isCv10Output) cv10Output = this;
+        if (isCv10Output) {
+            cv10Output = this;
+            Cv10VrRecording.attach(getContext(), surfaceHolder.getSurface());
+        }
         Log.i(
                 TAG,
                 "surfaceChanged, w = "
@@ -550,6 +553,7 @@ public class MonadoView extends SurfaceView
     public void surfaceDestroyed(@NonNull SurfaceHolder surfaceHolder) {
         Log.i(TAG, "surfaceDestroyed: Lost our surface.");
         if (cv10Output == this) cv10Output = null;
+        if (isCv10Output) Cv10VrRecording.detach(surfaceHolder.getSurface());
         boolean lost = false;
         synchronized (currentSurfaceHolderSync) {
             if (surfaceHolder == currentSurfaceHolder) {

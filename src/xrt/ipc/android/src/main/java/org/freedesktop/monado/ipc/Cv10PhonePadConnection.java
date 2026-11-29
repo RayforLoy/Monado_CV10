@@ -9,6 +9,7 @@ import java.util.function.BooleanSupplier;
 import org.freedesktop.monado.auxiliary.Cv10ControllerActions;
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
 import org.freedesktop.monado.auxiliary.Cv10PhonePadHost;
+import org.freedesktop.monado.auxiliary.Cv10VrRecording;
 import org.freedesktop.monado.auxiliary.MonadoView;
 
 /** The capability belongs to one accepted XR connection. No exported touch receivers. */
@@ -72,6 +73,12 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     private synchronized void capturePad() {
         if (!closed && visible && !suspended && foreground.getAsBoolean()) {
             MonadoView.captureCv10Screenshot(context);
+        }
+    }
+
+    synchronized void toggleRecordingFromPad() {
+        if (!closed && visible && !suspended && foreground.getAsBoolean()) {
+            Cv10VrRecording.toggle(context, false);
         }
     }
 

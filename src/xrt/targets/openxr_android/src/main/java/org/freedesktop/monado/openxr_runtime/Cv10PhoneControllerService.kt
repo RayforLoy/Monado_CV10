@@ -25,6 +25,7 @@ import org.freedesktop.monado.ipc.Cv10PhonePadLayout
 @Singleton
 class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private val context: Context) :
     Cv10PhonePadHost, SensorEventListener {
+    private val simulation = Cv10SimulationSettings.preferences(context)
     private val sensors = context.getSystemService(SensorManager::class.java)
     private val rotationSensor = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
         ?: sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
@@ -262,6 +263,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
             values[22] = if (right && oppositeButtons) 1f else 0f
         }
         org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values,right,true)
+        Cv10SimulationSettings.writeAimPitch(simulation, Cv10SimulationSettings.PHONE_AIM_PITCH, values)
         return pose.time
     }
 

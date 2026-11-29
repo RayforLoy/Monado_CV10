@@ -95,16 +95,27 @@ final class Cv10VrScreenshot {
         int size = frame.getHeight();
         if (frame.getWidth() != 2 * size) return frame;
         Bitmap upright = Bitmap.createBitmap(frame.getWidth(), size, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(upright);
+        drawUprightEyes(new Canvas(upright), frame);
+        return upright;
+    }
+
+    /** Both captures use the inverse of the lens-specific rotations in the CV10 output. */
+    static void drawUprightEyes(Canvas canvas, Bitmap frame) {
+        int size = frame.getHeight();
+        if (frame.getWidth() != 2 * size) {
+            canvas.drawBitmap(frame, 0, 0, null);
+            return;
+        }
         Rect left = new Rect(0, 0, size, size);
         Rect right = new Rect(size, 0, 2 * size, size);
         canvas.save();
         canvas.rotate(90f, left.exactCenterX(), left.exactCenterY());
         canvas.drawBitmap(frame, left, left, null);
         canvas.restore();
+        canvas.save();
         canvas.rotate(-90f, right.exactCenterX(), right.exactCenterY());
         canvas.drawBitmap(frame, right, right, null);
-        return upright;
+        canvas.restore();
     }
 
     private static void save(Context context, Bitmap image, String filename) throws IOException {

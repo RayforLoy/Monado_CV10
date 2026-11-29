@@ -29,7 +29,9 @@
 // 15..19: raw battery, button mask, trackpad X/Y, role mode; physical CF20 only.
 // 20: mapped actions, 21: other-hand actions, 22: CF20 stick curve or phone secondary hand enabled.
 // 23: CF20 pose-processing options.
-#define CV10_CONTROLLER_REPORT_FLOATS 32
+// 32: per-source aim pitch in degrees.
+#define CV10_AIM_PITCH_REPORT_INDEX 32
+#define CV10_CONTROLLER_REPORT_FLOATS (CV10_AIM_PITCH_REPORT_INDEX + 1)
 #define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
 #define CV10_CF20_CLOCK_ALLOWANCE_NS (12 * U_TIME_1MS_IN_NS)
@@ -126,6 +128,7 @@ struct cv10_controller
 	xrt_result_t (*static_get_roles)(struct xrt_system_devices *, struct xrt_system_roles *);
 	bool fixed_position;
 	float cf20_yaw;
+	float aim_pitch_degrees;
 	bool kit;
 	bool right;
 };
@@ -372,6 +375,7 @@ update_report_with_poses(struct cv10_controller *d,
 				update_cf20_inputs(d, values, input_ns);
 			}
 			update_touch_profile(d, values, input_ns);
+			d->aim_pitch_degrees = values[CV10_AIM_PITCH_REPORT_INDEX];
 		}
 		const float yaw = (!d->kit && !phone) ? values[8] : 0.0f;
 		const bool fixed_position = !d->kit && !phone && values[9] != 0;
@@ -747,8 +751,8 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		}
 		if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
 			out->pose.orientation = pose.aim_orientation;
-			if (!d->kit && !d->phone && (out->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) {
-				cv10_cf20_apply_aim_offset(out);
+			if (!d->kit) {
+				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
 			}
 		}
 	}

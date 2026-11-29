@@ -11,6 +11,9 @@ final class Cv10SimulationSettings {
     static final String POSE_BUFFER = "pose_buffer";
     static final String POSE_KALMAN = "pose_kalman";
     static final String POSE_PREDICTION = "pose_prediction";
+    static final String CF20_AIM_PITCH = "cf20_aim_pitch";
+    static final String PHONE_AIM_PITCH = "phone_aim_pitch";
+    private static final int AIM_PITCH_REPORT_INDEX = 32;
     private static final float DEFAULT_HEIGHT = 1.50f;
     private static final long REQUEST_MS = 90_000L;
     private static final String HEIGHT = "height", HEIGHT_CORRECTION = "height_correction";
@@ -40,6 +43,19 @@ final class Cv10SimulationSettings {
         if (poseOptionEnabled(prefs, POSE_PREDICTION)) options |= 4;
         if (poseOptionEnabled(prefs, POSE_BUFFER)) options |= 8;
         return options;
+    }
+
+    static boolean validAimPitch(float degrees) {
+        return Math.abs(degrees) <= 90f;
+    }
+
+    static float aimPitch(SharedPreferences prefs, String key) {
+        float degrees = prefs.getFloat(key, 0f);
+        return validAimPitch(degrees) ? degrees : 0f;
+    }
+
+    static void writeAimPitch(SharedPreferences prefs, String key, float[] values) {
+        if (values.length > AIM_PITCH_REPORT_INDEX) values[AIM_PITCH_REPORT_INDEX] = aimPitch(prefs, key);
     }
 
     static float height(SharedPreferences prefs) {
