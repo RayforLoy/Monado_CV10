@@ -51,7 +51,7 @@ DEBUG_GET_ONCE_NUM_OPTION(preferred_at_least_image_count, "XRT_COMPOSITOR_PREFER
 DEBUG_GET_ONCE_BOOL_OPTION(use_present_wait, "XRT_COMPOSITOR_USE_PRESENT_WAIT", false)
 DEBUG_GET_ONCE_BOOL_OPTION(use_display_timing, "XRT_COMPOSITOR_USE_DISPLAY_TIMING", true)
 DEBUG_GET_ONCE_BOOL_OPTION(cv10_present_trace, "CV10_PRESENT_TRACE", false)
-DEBUG_GET_ONCE_BOOL_OPTION(cv10_scanout_feedback, "CV10_SCANOUT_FEEDBACK", false)
+DEBUG_GET_ONCE_BOOL_OPTION(cv10_scanout_feedback, "CV10_SCANOUT_FEEDBACK", true)
 
 static inline struct vk_bundle *
 get_vk(struct comp_target_swapchain *cts)

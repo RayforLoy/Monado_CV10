@@ -25,18 +25,37 @@ final class Cv10KitSlam implements AutoCloseable {
 
     private long session;
 
-    static File module(Context context) {
+    private static File module(Context context) {
         return new File(context.getFilesDir(), SDK_MODULE);
     }
 
-    static void importModule(Context context, Uri source) throws IOException {
+    static boolean available(Context context) {
+        return Cv10KitAssets.available(context, module(context));
+    }
+
+    static synchronized void importModule(Context context, Uri source) throws IOException {
+        try (InputStream input = context.getContentResolver().openInputStream(source)) {
+            if (input == null) throw new IOException("Cannot read the selected file.");
+            install(context, input);
+        }
+    }
+
+    private static synchronized File readyModule(Context context) throws IOException {
+        File stored = module(context);
+        if (!stored.isFile()) {
+            try (InputStream input = Cv10KitAssets.open(context, SDK_MODULE)) {
+                install(context, input);
+            }
+        }
+        return stored;
+    }
+
+    private static void install(Context context, InputStream input) throws IOException {
         File destination = module(context);
         File staging = File.createTempFile("cv10-slam-", ".tmp", context.getFilesDir());
         try {
             MessageDigest sha = sha256();
-            try (InputStream input = context.getContentResolver().openInputStream(source);
-                    FileOutputStream output = new FileOutputStream(staging)) {
-                if (input == null) throw new IOException("Cannot read the selected file.");
+            try (FileOutputStream output = new FileOutputStream(staging)) {
                 if (!staging.setReadOnly()) throw new IOException("Could not mark the temporary module read-only.");
                 updateDigest(input, output, sha);
                 output.getFD().sync();
@@ -87,11 +106,11 @@ final class Cv10KitSlam implements AutoCloseable {
         return data;
     }
 
-    Cv10KitSlam(File module, byte[] parameters) throws IOException {
+    Cv10KitSlam(Context context, byte[] parameters) throws IOException {
         if (!Process.is64Bit() || !Arrays.asList(Build.SUPPORTED_64_BIT_ABIS).contains("arm64-v8a")) {
             throw new IOException("An arm64-v8a process is required for the Huawei SLAM module.");
         }
-        if (!module.isFile()) throw new IOException("Import the original ARM64 SLAM module first.");
+        File module = readyModule(context);
         MessageDigest sha = sha256();
         try (InputStream input = new FileInputStream(module)) {
             updateDigest(input, null, sha);
@@ -106,7 +125,7 @@ final class Cv10KitSlam implements AutoCloseable {
     }
 
     static String replayBlankFrames(Context context, byte[] parameters) throws IOException, InterruptedException {
-        try (Cv10KitSlam slam = new Cv10KitSlam(module(context), parameters)) {
+        try (Cv10KitSlam slam = new Cv10KitSlam(context, parameters)) {
             long first = 1_000_000_000L;
             for (int sample = 0; sample < 3; sample++) {
                 check("Head IMU", nativeImu(slam.session, first + sample * 5_000_000L, 0, 0, 9.8f, 0, 0, 0));

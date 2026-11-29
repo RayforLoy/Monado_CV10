@@ -126,6 +126,24 @@ if(XRT_FEATURE_CV10_RENDER_MODEL)
 		target_compile_definitions(st_oxr PRIVATE CV10_MODEL_EMBEDDED)
 		target_sources(st_oxr PRIVATE "${asset_header}")
 	endif()
+	if(XRT_CV10_KIT_CONTROLLER_MODEL_DIR)
+		foreach(hand left right)
+			set(kit_glb "${XRT_CV10_KIT_CONTROLLER_MODEL_DIR}/cv10_kit_${hand}.glb")
+			if(NOT EXISTS "${kit_glb}")
+				message(FATAL_ERROR "Missing the CV10 6DoF ${hand} controller model: ${kit_glb}")
+			endif()
+			set(kit_header "${CMAKE_CURRENT_BINARY_DIR}/cv10_kit_${hand}_model.h")
+			add_custom_command(
+				OUTPUT "${kit_header}"
+				COMMAND ${PYTHON_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/embed_cv10_model.py"
+					"${kit_glb}" "${kit_header}" "kit_${hand}"
+				DEPENDS "${kit_glb}" "${CMAKE_CURRENT_SOURCE_DIR}/embed_cv10_model.py"
+				VERBATIM
+			)
+			target_sources(st_oxr PRIVATE "${kit_header}")
+		endforeach()
+		target_compile_definitions(st_oxr PRIVATE CV10_KIT_MODELS_EMBEDDED)
+	endif()
 	set(phone_glb "${CMAKE_CURRENT_BINARY_DIR}/cv10_phone.glb")
 	set(phone_header "${CMAKE_CURRENT_BINARY_DIR}/cv10_phone_model.h")
 	add_custom_command(

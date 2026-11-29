@@ -29,6 +29,8 @@ final class Cv10PhonePadView extends FrameLayout {
         void suspend(boolean suspended);
         default void gamepad(int mode, int[] state) {}
         default boolean paired() { return false; }
+        default int recordingLabel() { return 0; }
+        default void toggleRecording() {}
     }
 
     private final Cv10XboxFace xbox;
@@ -89,8 +91,8 @@ final class Cv10PhonePadView extends FrameLayout {
         reopen = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent event) { return true; }
             @Override public boolean onDoubleTap(MotionEvent event) {
-                if (Math.abs(event.getX() - getWidth() / 2f) < getWidth() / 4f &&
-                        Math.abs(event.getY() - getHeight() / 2f) < getHeight() / 4f) input.suspend(false);
+                if (Math.abs(event.getX() - sheet.getWidth() / 2f) < sheet.getWidth() / 4f &&
+                        Math.abs(event.getY() - sheet.getHeight() / 2f) < sheet.getHeight() / 4f) input.suspend(false);
                 return true;
             }
         });
@@ -171,6 +173,13 @@ final class Cv10PhonePadView extends FrameLayout {
         if (mode != 0) menuButton(R.string.pad_vr, () -> selectMode(0));
         if (mode != 1) menuButton(R.string.pad_xbox, () -> selectMode(1));
         if (input.paired() && mode != 2) menuButton(R.string.pad_pc, () -> selectMode(2));
+        int recording = input.recordingLabel();
+        if (recording != 0) {
+            menuButton(recording, () -> {
+                input.toggleRecording();
+                selectMode(mode);
+            });
+        }
         menuButton(R.string.pad_close, () -> input.suspend(true));
         menuButton(R.string.pad_resume, () -> selectMode(mode));
         updateFace();
@@ -249,22 +258,30 @@ final class Cv10PhonePadView extends FrameLayout {
     @Override protected void onMeasure(int wm, int hm) {
         int w=MeasureSpec.getSize(wm), h=MeasureSpec.getSize(hm);
         setMeasuredDimension(w,h);
-        face.measure(exact(Math.min(w, h)), exact(Math.max(w, h)));
-        xbox.measure(exact(Math.max(w,h)), exact(Math.min(w,h)));
-        sheet.measure(exact(w),exact(h));
+        int portraitWidth = exact(Math.min(w, h));
+        int portraitHeight = exact(Math.max(w, h));
+        face.measure(portraitWidth, portraitHeight);
+        xbox.measure(portraitHeight, portraitWidth);
+        if (menuOpen && mode != 0) sheet.measure(portraitHeight, portraitWidth);
+        else sheet.measure(portraitWidth, portraitHeight);
     }
     @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom) {
         int w=right-left,h=bottom-top;
-        sheet.layout(0,0,w,h);
-        xbox.layout(0,0,Math.max(w,h),Math.min(w,h));
-        xbox.setPivotX(0); xbox.setPivotY(0);
-        xbox.setRotation(w<h ? 90 : 0); xbox.setTranslationX(w<h ? w : 0);
-        face.layout(0,0,Math.min(w,h),Math.max(w,h));
-        face.setPivotX(0); face.setPivotY(0);
-        int degrees = portraitRotation(w, h);
-        face.setRotation(degrees);
-        face.setTranslationX(degrees==90 ? w : 0);
-        face.setTranslationY(degrees==-90 ? h : 0);
+        int portrait = portraitRotation(w, h);
+        int landscape = w < h ? 90 : 0;
+        layoutControls(face, w, h, portrait);
+        layoutControls(xbox, w, h, landscape);
+        layoutControls(sheet, w, h, menuOpen && mode != 0 ? landscape : portrait);
+    }
+
+    // Keep the gamepad geometry valid during rotation and on fixed-orientation activities.
+    private static void layoutControls(View view, int width, int height, int degrees) {
+        view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
+        view.setPivotX(0);
+        view.setPivotY(0);
+        view.setRotation(degrees);
+        view.setTranslationX(degrees == 90 ? width : 0);
+        view.setTranslationY(degrees == -90 ? height : 0);
     }
 
     private int portraitRotation(int width, int height) {

@@ -40,16 +40,15 @@ final class Cv10KitHands implements AutoCloseable {
 
     static boolean configured(Context context) {
         File folder = directory(context);
-        if (!new File(folder, CONFIG).isFile()) return false;
+        if (!Cv10KitAssets.available(context, new File(folder, CONFIG))) return false;
         for (String[] asset : ASSETS) {
-            if (!new File(folder, asset[0]).isFile()) return false;
+            if (!Cv10KitAssets.available(context, new File(folder, asset[0]))) return false;
         }
         return true;
     }
 
     static void importSdk(Context context, Uri source) throws IOException {
         File folder = directory(context);
-        if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Could not create the SDK directory.");
         File stagedApk = File.createTempFile("cv10-hand-sdk-", ".apk", context.getCacheDir());
         try {
             try (InputStream input = context.getContentResolver().openInputStream(source);
@@ -81,14 +80,14 @@ final class Cv10KitHands implements AutoCloseable {
 
     static void importConfig(Context context, Uri source) throws IOException {
         File folder = directory(context);
-        if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Could not create the SDK directory.");
         try (InputStream input = context.getContentResolver().openInputStream(source)) {
             if (input == null) throw new IOException("Cannot read the hand tracking configuration.");
             install(input, folder, CONFIG, CONFIG_HASH);
         }
     }
 
-    private static void install(InputStream input, File folder, String name, String expected) throws IOException {
+    private static synchronized void install(InputStream input, File folder, String name, String expected) throws IOException {
+        if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Could not create the SDK directory.");
         File staged = File.createTempFile("cv10-import-", ".tmp", folder);
         try {
             MessageDigest sha = Cv10KitSlam.sha256();
@@ -116,10 +115,20 @@ final class Cv10KitHands implements AutoCloseable {
         }
     }
 
+    private static synchronized File require(Context context, String name, String expected) throws IOException {
+        File folder = directory(context);
+        File stored = new File(folder, name);
+        if (!stored.isFile()) {
+            try (InputStream input = Cv10KitAssets.open(context, name)) {
+                install(input, folder, name, expected);
+            }
+        }
+        verify(stored, expected);
+        return stored;
+    }
+
     static byte[] template(Context context) throws IOException {
-        File config = new File(directory(context), CONFIG);
-        verify(config, CONFIG_HASH);
-        return Files.readAllBytes(config.toPath());
+        return Files.readAllBytes(require(context, CONFIG, CONFIG_HASH).toPath());
     }
 
     Cv10KitHands(Context context, byte[] parameters) throws IOException {
@@ -127,7 +136,7 @@ final class Cv10KitHands implements AutoCloseable {
             throw new IOException("An arm64-v8a process is required for Huawei hand tracking.");
         }
         File folder = directory(context);
-        for (String[] asset : ASSETS) verify(new File(folder, asset[0]), asset[1]);
+        for (String[] asset : ASSETS) require(context, asset[0], asset[1]);
         if (parameters.length != Cv10KitHandParameters.SIZE) throw new IOException("Hand configuration must be 7224 bytes.");
         try {
             System.loadLibrary("cv10-kit-slam");

@@ -9,6 +9,7 @@ public final class Cv10RenderSettings {
     public static final int BASELINE_EYE_SIZE = 1600;
     // Huawei High: 1280 pixels across 0.4 of the full tangent extent.
     public static final int HUAWEI_CENTER_EYE_SIZE = 3200;
+    private static final int DEFAULT_SUPERSAMPLING_EYE_SIZE = 2240;
     public static final String SUPERSAMPLING_EYE_SIZE = "supersampling_eye_size";
     public static final String ENABLE_ENHANCED_RENDER_MODE = "enableEnhancedRenderMode";
 
@@ -24,11 +25,11 @@ public final class Cv10RenderSettings {
 
     /** Returns zero when supersampling is disabled. */
     public static int readSupersamplingEyeSize(SharedPreferences preferences) {
-        int size = preferences.getInt(SUPERSAMPLING_EYE_SIZE, 0);
+        int size = preferences.getInt(SUPERSAMPLING_EYE_SIZE, DEFAULT_SUPERSAMPLING_EYE_SIZE);
         return isSupportedEyeSize(size) ? size : 0;
     }
 
     public static boolean readEnhancedRenderMode(SharedPreferences preferences) {
-        return preferences.getBoolean(ENABLE_ENHANCED_RENDER_MODE, false);
+        return preferences.getBoolean(ENABLE_ENHANCED_RENDER_MODE, true);
     }
 }

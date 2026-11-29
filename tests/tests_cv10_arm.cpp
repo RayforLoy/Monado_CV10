@@ -56,3 +56,50 @@ TEST_CASE("CV10 phone and CF20 wrists use the same physical pitch", "[cv10]")
 		}
 	}
 }
+
+TEST_CASE("CV10 aim pitch rotates the ray about a fixed emitter", "[cv10]")
+{
+	const xrt_vec3 forward = {0, 0, -1};
+	xrt_space_relation aim{};
+	aim.relation_flags = XRT_SPACE_RELATION_POSITION_VALID_BIT;
+	xrt_vec3 direction;
+
+	SECTION("CF20 uses its original emitter position with downward pitch")
+	{
+		const xrt_quat grip = {0, 0, 0, 1};
+		aim.pose.orientation = grip;
+		cv10_controller_aim_apply(&aim, &grip, false, -30.0f);
+
+		CHECK(aim.pose.position.x == 0.0f);
+		CHECK(aim.pose.position.y == Catch::Approx(0.020f));
+		CHECK(aim.pose.position.z == Catch::Approx(-0.069f));
+		math_quat_rotate_vec3(&aim.pose.orientation, &forward, &direction);
+		CHECK(direction.y == Catch::Approx(-0.5f));
+		CHECK(direction.z == Catch::Approx(-0.8660254f));
+	}
+
+	SECTION("Phone emitter follows the screen on a rolled phone")
+	{
+		const float half_sqrt_two = 0.70710678f;
+		const xrt_quat grip = {0, 0, half_sqrt_two, half_sqrt_two};
+		const xrt_quat forward_to_top = {half_sqrt_two, 0, 0, half_sqrt_two};
+		math_quat_rotate(&grip, &forward_to_top, &aim.pose.orientation);
+		const xrt_space_relation unshifted = aim;
+		cv10_controller_aim_apply(&aim, &grip, true, 0.0f);
+		CHECK(aim.pose.position.x == Catch::Approx(-0.064f));
+		CHECK(aim.pose.position.y == Catch::Approx(0.0f).margin(0.00001f));
+		CHECK(aim.pose.position.z == Catch::Approx(0.0045f));
+		math_quat_rotate_vec3(&aim.pose.orientation, &forward, &direction);
+		CHECK(direction.x == Catch::Approx(-1.0f));
+
+		const xrt_vec3 origin = aim.pose.position;
+		aim = unshifted;
+		cv10_controller_aim_apply(&aim, &grip, true, 16.2f);
+		CHECK(aim.pose.position.x == origin.x);
+		CHECK(aim.pose.position.y == origin.y);
+		CHECK(aim.pose.position.z == origin.z);
+		math_quat_rotate_vec3(&aim.pose.orientation, &forward, &direction);
+		CHECK(direction.x == Catch::Approx(-0.9602937f));
+		CHECK(direction.z == Catch::Approx(0.2789911f));
+	}
+}

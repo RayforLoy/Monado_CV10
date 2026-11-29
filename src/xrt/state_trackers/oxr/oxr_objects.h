@@ -473,6 +473,8 @@ enum oxr_cv10_model_kind
 {
 	OXR_MODEL_CF20,
 	OXR_MODEL_PHONE,
+	OXR_MODEL_CV10_KIT_LEFT,
+	OXR_MODEL_CV10_KIT_RIGHT,
 	OXR_MODEL_COUNT,
 };
 
@@ -496,6 +498,9 @@ struct oxr_render_model_lifetime
 
 void
 oxr_render_model_lifetime_unref(struct oxr_render_model_lifetime *lifetime);
+
+enum xrt_input_name
+oxr_render_model_pose_input(enum oxr_cv10_model_kind kind);
 
 XrResult
 oxr_render_model_sync(struct oxr_logger *log, struct oxr_session *sess);

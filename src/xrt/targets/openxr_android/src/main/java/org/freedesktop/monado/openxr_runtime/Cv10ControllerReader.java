@@ -220,6 +220,7 @@ public final class Cv10ControllerReader {
             org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values, mode != Cv10ControllerRoles.SWAPPED, false);
         }
         if (values.length >= 24) values[23] = Cv10SimulationSettings.poseOptions(simulation);
+        Cv10SimulationSettings.writeAimPitch(simulation, Cv10SimulationSettings.CF20_AIM_PITCH, values);
         if (Log.isLoggable("Cv10Cf20Gyro", Log.DEBUG) && lastGyroLog != sample.arrivalNs) {
             lastGyroLog = sample.arrivalNs;
             Log.d("Cv10Cf20Gyro", "ns=" + sample.arrivalNs + " q=" + report.x + "," + report.y + "," +

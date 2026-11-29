@@ -90,8 +90,7 @@ class AboutMenuWithCardboard @Inject constructor(private val scanner: ScannerPro
 
     private fun showCv10Ipd(context: Activity) {
         val preferences = Cv10IpdSettings.preferences(context)
-        val override = Cv10IpdSettings.readOverride(preferences)
-        val current = if (override == 0) Cv10IpdSettings.DEFAULT_MM else override
+        val current = Cv10IpdSettings.readOverride(preferences)
         val padding = (24 * context.resources.displayMetrics.density).toInt()
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL

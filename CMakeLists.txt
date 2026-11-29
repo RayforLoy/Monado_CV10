@@ -614,6 +614,7 @@ endif()
 ###
 
 set(XRT_CV10_CONTROLLER_MODEL_FILE "" CACHE FILEPATH "Optional grip-space CF20 GLB embedded in the Android OpenXR runtime")
+set(XRT_CV10_KIT_CONTROLLER_MODEL_DIR "" CACHE PATH "Optional directory with left and right CV10 6DoF controller GLBs")
 if(ANDROID)
 	set(XRT_FEATURE_CV10_RENDER_MODEL ON)
 endif()

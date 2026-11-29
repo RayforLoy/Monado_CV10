@@ -29,7 +29,9 @@
 // 15..19: raw battery, button mask, trackpad X/Y, role mode; physical CF20 only.
 // 20: mapped actions, 21: other-hand actions, 22: CF20 stick curve or phone secondary hand enabled.
 // 23: CF20 pose-processing options.
-#define CV10_CONTROLLER_REPORT_FLOATS 32
+// 32: per-source aim pitch in degrees.
+#define CV10_AIM_PITCH_REPORT_INDEX 32
+#define CV10_CONTROLLER_REPORT_FLOATS (CV10_AIM_PITCH_REPORT_INDEX + 1)
 #define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
 #define CV10_CF20_CLOCK_ALLOWANCE_NS (12 * U_TIME_1MS_IN_NS)
@@ -126,6 +128,7 @@ struct cv10_controller
 	xrt_result_t (*static_get_roles)(struct xrt_system_devices *, struct xrt_system_roles *);
 	bool fixed_position;
 	float cf20_yaw;
+	float aim_pitch_degrees;
 	bool kit;
 	bool right;
 };
@@ -372,6 +375,7 @@ update_report_with_poses(struct cv10_controller *d,
 				update_cf20_inputs(d, values, input_ns);
 			}
 			update_touch_profile(d, values, input_ns);
+			d->aim_pitch_degrees = values[CV10_AIM_PITCH_REPORT_INDEX];
 		}
 		const float yaw = (!d->kit && !phone) ? values[8] : 0.0f;
 		const bool fixed_position = !d->kit && !phone && values[9] != 0;
@@ -627,10 +631,8 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_GRIP].timestamp = d->pose_ns;
 	xdev->inputs[CV10_AIM].active = tracked;
 	xdev->inputs[CV10_AIM].timestamp = d->pose_ns;
-	if (!d->kit) {
-		xdev->inputs[CV10_MODEL].active = d->phone ? tracked : fresh;
-		xdev->inputs[CV10_MODEL].timestamp = d->pose_ns;
-	}
+	xdev->inputs[CV10_MODEL].active = (d->kit || d->phone) ? tracked : fresh;
+	xdev->inputs[CV10_MODEL].timestamp = d->pose_ns;
 	if (!d->kit) {
 		const unsigned end = xdev->input_count;
 		for (unsigned i = CV10_PAD_CLICK; i < end; ++i) {
@@ -722,8 +724,7 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 	struct cv10_controller *d = (struct cv10_controller *)xdev;
 	*out = (struct xrt_space_relation)XRT_SPACE_RELATION_ZERO;
 	out->pose.orientation.w = 1;
-	const bool model = !d->kit && name == (d->phone ? XRT_INPUT_CV10_PHONE_MODEL_POSE
-	                                                : XRT_INPUT_CV10_CF20_MODEL_POSE);
+	const bool model = name == xdev->inputs[CV10_MODEL].name;
 	const bool alvr_grip = d->phone && name == XRT_INPUT_CV10_PHONE_ALVR_GRIP_POSE;
 	if (!model && !alvr_grip && name != XRT_INPUT_SIMPLE_GRIP_POSE && name != XRT_INPUT_SIMPLE_AIM_POSE) {
 		return XRT_ERROR_INPUT_UNSUPPORTED;
@@ -747,8 +748,8 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		}
 		if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
 			out->pose.orientation = pose.aim_orientation;
-			if (!d->kit && !d->phone && (out->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) {
-				cv10_cf20_apply_aim_offset(out);
+			if (!d->kit) {
+				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
 			}
 		}
 	}
@@ -782,7 +783,7 @@ static struct xrt_device *
 controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, bool right, bool phone, bool buttons_only)
 {
 	const bool cf20 = head != NULL && !phone;
-	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_MODEL;
+	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_MODEL + 1;
 	struct cv10_controller *d =
 	    U_DEVICE_ALLOCATE(struct cv10_controller, origin ? 0 : U_DEVICE_ALLOC_TRACKING_NONE, input_count, 0);
 	if (d == NULL) {
@@ -813,6 +814,10 @@ controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, b
 	xdev->inputs[CV10_MENU].name = XRT_INPUT_SIMPLE_MENU_CLICK;
 	xdev->inputs[CV10_GRIP].name = XRT_INPUT_SIMPLE_GRIP_POSE;
 	xdev->inputs[CV10_AIM].name = XRT_INPUT_SIMPLE_AIM_POSE;
+	if (d->kit) {
+		xdev->inputs[CV10_MODEL].name =
+		    right ? XRT_INPUT_CV10_KIT_RIGHT_MODEL_POSE : XRT_INPUT_CV10_KIT_LEFT_MODEL_POSE;
+	}
 	if (phone) {
 		xdev->inputs[CV10_MODEL].name = XRT_INPUT_CV10_PHONE_MODEL_POSE;
 		xdev->inputs[CV10_PAD_CLICK].name = XRT_INPUT_DAYDREAM_TOUCHPAD_CLICK;

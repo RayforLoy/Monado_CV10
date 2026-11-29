@@ -43,7 +43,7 @@ final class Cv10GlassesBrightness {
     static synchronized void attach(Context context, UsbDevice glass, UsbDeviceConnection port, int interfaceId) {
         activeDevice = glass;
         activePort = port;
-        int saved = preferences(context).getInt(LEVEL, READ);
+        int saved = preferences(context).getInt(LEVEL, MAX);
         if (saved >= 0 && saved <= MAX) {
             try {
                 transfer(port, interfaceId, saved);

@@ -9,7 +9,9 @@ from pathlib import Path
 
 def main():
     src, dst = map(Path, sys.argv[1:3])
-    prefix = "phone" if sys.argv[3:] == ["phone"] else "cf20"
+    prefix = sys.argv[3] if len(sys.argv) == 4 else "cf20"
+    if prefix not in {"cf20", "phone", "kit_left", "kit_right"}:
+        raise ValueError(f"Unknown controller model: {prefix}")
     data = src.read_bytes()
     magic, version, length, json_length, chunk_type = struct.unpack_from("<4sIII4s", data)
     if (magic, version, length, chunk_type) != (b"glTF", 2, len(data), b"JSON"):

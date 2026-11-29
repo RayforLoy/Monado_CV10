@@ -4,6 +4,8 @@ package org.freedesktop.monado.ipc;
 import android.app.Activity;
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.RemoteException;
@@ -25,15 +27,30 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Runnable retry = this::update;
-    private final Runnable refresh = this::refreshLayout;
+    private final Runnable refresh = this::refreshControls;
+    private final boolean handlesRotation;
     private boolean session, closed, pending, live;
     private int generation, held, attempts;
+    private int lastOrientationMode = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    private Integer ownedOrientation;
+    private int originalOrientation;
     private Cv10PhonePadView panel;
     private final Object moveLock = new Object();
     private float[] pendingMove;
 
     Cv10ClientPhonePad(Activity owner, Context resources, ICv10PhonePad remote) {
         this.owner = owner; this.resources = resources; this.remote = remote;
+        handlesRotation = handlesRotation(owner);
+    }
+
+    private static boolean handlesRotation(Activity owner) {
+        try {
+            ActivityInfo info = owner.getPackageManager().getActivityInfo(owner.getComponentName(), 0);
+            int required = ActivityInfo.CONFIG_ORIENTATION | ActivityInfo.CONFIG_SCREEN_SIZE;
+            return (info.configChanges & required) == required;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
     private View decor() { return owner.getWindow().getDecorView(); }
     void session(boolean active) {
@@ -60,15 +77,57 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
             }
         });
     }
-    private void refreshLayout() {
+    private void refreshControls() {
         int epoch = generation;
+        boolean updateLayout = panel != null;
         send(() -> {
-            Cv10PhonePadLayout settings = Cv10PhonePadLayout.fromWire(remote.getLayout());
+            int gameMode = remote.gamepadMode();
+            boolean suspended = remote.isSuspended();
+            Cv10PhonePadLayout settings = updateLayout ? Cv10PhonePadLayout.fromWire(remote.getLayout()) : null;
             ui.post(() -> {
-                if (!closed && generation == epoch && panel != null) panel.setControlLayout(settings);
+                if (closed || generation != epoch || !live) return;
+                if (settings != null && panel != null) panel.setControlLayout(settings);
+                applyOrientation(gameMode, suspended);
             });
         });
         ui.postDelayed(refresh, 500);
+    }
+
+    private void applyOrientation(int gameMode, boolean suspended) {
+        if (suspended) {
+            restoreOrientation();
+            return;
+        }
+        Display display = decor().getDisplay();
+        if (!handlesRotation || owner.isInMultiWindowMode() || display == null ||
+                display.getDisplayId() != Display.DEFAULT_DISPLAY) return;
+        int wanted = gameMode == 0 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                    : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        if (wanted == lastOrientationMode) return;
+        lastOrientationMode = wanted;
+        int previous = owner.getRequestedOrientation();
+        if (previous == wanted) return;
+        if (ownedOrientation == null || previous != ownedOrientation) originalOrientation = previous;
+        try {
+            owner.setRequestedOrientation(wanted);
+            ownedOrientation = wanted;
+            Log.i(TAG, gameMode == 0 ? "Requested portrait phone controls" : "Requested landscape Xbox controls");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Phone display orientation unavailable", e);
+        }
+    }
+
+    private void restoreOrientation() {
+        lastOrientationMode = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        Integer last = ownedOrientation;
+        ownedOrientation = null;
+        if (last == null || owner.isDestroyed() || owner.isFinishing() ||
+                owner.getRequestedOrientation() != last) return;
+        try {
+            owner.setRequestedOrientation(originalOrientation);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not restore the OpenXR activity orientation", e);
+        }
     }
 
     private void remove() {
@@ -88,12 +147,13 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
             if (live || pending) send(remote::hide);
             pending = live = false;
             remove();
+            if (!session) restoreOrientation();
             return;
         }
         if (pending || live) return;
         pending = true;
         final int epoch = ++generation;
-        // The control face stays portrait even when a third-party app locks landscape.
+        // The IMU uses the portrait frame regardless of the host activity's current orientation.
         final int rotation = decor().getDisplay().getRotation() == Surface.ROTATION_180
                 ? Surface.ROTATION_180 : Surface.ROTATION_0;
         final boolean customSurface = owner instanceof Cv10PhonePadSurface;
@@ -106,10 +166,13 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
             int savedMode = 0;
             try {
                 result = remote.activateForWindow(rotation, preferOverlay);
-                if (result == ICv10PhonePad.DECOR && !customSurface) {
-                    layout = remote.getLayout();
+                if (result != ICv10PhonePad.INACTIVE && !customSurface) {
                     suspended = remote.isSuspended();
-                    paired = remote.pairedPc(); savedMode = remote.gamepadMode();
+                    savedMode = remote.gamepadMode();
+                    if (result == ICv10PhonePad.DECOR) {
+                        layout = remote.getLayout();
+                        paired = remote.pairedPc();
+                    }
                 }
             }
             catch (RemoteException | RuntimeException e) { result = ICv10PhonePad.INACTIVE; }
@@ -127,6 +190,8 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                 }
                 if (mode == ICv10PhonePad.OVERLAY) {
                     live = true;
+                    applyOrientation(initialMode, initiallySuspended);
+                    ui.postDelayed(refresh, 500);
                     return;
                 }
                 if (customSurface) {
@@ -172,6 +237,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                 panel.setSuspended(initiallySuspended);
                 Cv10PhonePadBrightness.bind(panel, owner.getWindow());
                 ((ViewGroup) decor()).addView(panel, new ViewGroup.LayoutParams(-1,-1));
+                applyOrientation(initialMode, initiallySuspended);
                 ui.postDelayed(refresh, 500);
                 Log.i(TAG, "Portrait controller attached to " + owner.getComponentName().flattenToShortString());
             });
@@ -184,6 +250,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
             ui.removeCallbacks(retry);
             if (decor().getViewTreeObserver().isAlive()) decor().getViewTreeObserver().removeOnWindowFocusChangeListener(this);
             remove();
+            restoreOrientation();
             send(remote::close);
             worker.shutdown();
         });

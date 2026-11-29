@@ -282,8 +282,7 @@ oxr_space_render_model_create(struct oxr_logger *log, struct oxr_session *sess,
 	xrt_result_t xret = XRT_SUCCESS;
 	const struct oxr_cv10_model_source *source = &sess->render_models[lifetime->kind];
 	if (lifetime->id == source->id) {
-		enum xrt_input_name input = lifetime->kind == OXR_MODEL_PHONE ? XRT_INPUT_CV10_PHONE_MODEL_POSE
-		                                                              : XRT_INPUT_CV10_CF20_MODEL_POSE;
+		enum xrt_input_name input = oxr_render_model_pose_input(lifetime->kind);
 		xret = xrt_io_cache_create_space(sess->action_context.io_cache.xic, source->device, input,
 		                                 &spc->xdev_pose.xs);
 	}

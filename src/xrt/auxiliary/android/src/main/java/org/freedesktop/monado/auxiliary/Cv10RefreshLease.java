@@ -17,6 +17,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import java.util.Objects;
+import java.util.function.IntConsumer;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
@@ -26,6 +27,8 @@ import rikka.shizuku.Shizuku;
 
 /** One serialized coordinator per runtime process; never instantiated in OpenXR client apps. */
 public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
+    public static final int ACCESS_VOLUME_KEYS = ICv10Refresh.ACCESS_VOLUME_KEYS;
+    public static final int ACCESS_OVERLAY = ICv10Refresh.ACCESS_OVERLAY;
     public static final String PREFS = "cv10_refresh";
     public static final String ENABLED = "shizuku_enabled";
     public static final String PENDING = "restore_pending";
@@ -59,6 +62,11 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private String lastStatus = "";
     private final Runnable retry = this::refresh;
     private final Runnable timeout = () -> { if (binding != null && remote == null) failed("UserService callback timeout"); };
+    private IntConsumer accessResult;
+    private final Runnable accessTimeout = () -> {
+        completeSystemAccess(0);
+        refresh();
+    };
 
     private void status(String message) {
         if (!message.equals(lastStatus)) Log.i(TAG, message);
@@ -157,7 +165,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         thread.start();
         work = new Handler(thread.getLooper());
         args = new Shizuku.UserServiceArgs(new ComponentName(context, Cv10RefreshUserService.class))
-                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(4);
+                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(5);
         if (!supportedPhone(context)) return;
         prefs.registerOnSharedPreferenceChangeListener(options);
         displays.registerDisplayListener(this, work);
@@ -185,6 +193,30 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     }
 
     public static void recoverFromLauncher(Service service) { get(service).schedule(); }
+
+    public boolean canEnablePersistent() {
+        return supportedPhone(context) && verifiedTarget() && !"testing".equals(prefs.getString(TRIAL, ""));
+    }
+
+    public void enableSystemAccess(IntConsumer callback) {
+        work.post(() -> {
+            if (!supportedPhone(context) || accessResult != null) {
+                main.post(() -> callback.accept(0));
+                return;
+            }
+            accessResult = callback;
+            nextAttach = 0;
+            work.postDelayed(accessTimeout, 8000);
+            refresh();
+        });
+    }
+
+    private void completeSystemAccess(int enabled) {
+        IntConsumer callback = accessResult;
+        accessResult = null;
+        work.removeCallbacks(accessTimeout);
+        if (callback != null) main.post(() -> callback.accept(enabled));
+    }
 
     /** The worker serializes menu actions with system-setting notifications and service callbacks. */
     public void setManual(boolean enable) {
@@ -390,6 +422,15 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             IBinder now = Shizuku.getBinder();
             if (now != null && !now.pingBinder()) now = null;
             if (!Objects.equals(now, server)) { serverChanged(); return; }
+            if (accessResult != null) {
+                if (remote == null) { attach(); return; }
+                try {
+                    completeSystemAccess(remote.enableSystemAccess());
+                } catch (Exception e) {
+                    Log.w(TAG, "System access request failed", e);
+                    completeSystemAccess(0);
+                }
+            }
             if ("testing".equals(prefs.getString(TRIAL,""))) { refreshTrial(); return; }
             String manual = prefs.getString(MANUAL, "");
             if (!manual.isEmpty()) { refreshManual(manual); return; }

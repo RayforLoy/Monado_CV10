@@ -16,6 +16,13 @@ struct cv10_arm_model
 void
 cv10_cf20_apply_aim_offset(struct xrt_space_relation *hand);
 
+/** Place the aim origin at the emitter and pitch the ray about its local +X axis. */
+void
+cv10_controller_aim_apply(struct xrt_space_relation *aim,
+                          const struct xrt_quat *grip_orientation,
+                          bool phone,
+                          float pitch_degrees);
+
 /** Huawei's neck pivot, with floor-relative eye height at the neutral orientation. */
 void
 cv10_head_model_apply(float eye_height, struct xrt_space_relation *head);
