@@ -36,6 +36,8 @@ internal class Cv10PhoneOrientation {
         private set
     var pitch = 0f
         private set
+    val aimsFromTopEdge: Boolean
+        get() = axis != 2
 
     fun reset() {
         hasSample = false

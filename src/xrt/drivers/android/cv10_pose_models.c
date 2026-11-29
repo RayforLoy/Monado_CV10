@@ -134,6 +134,24 @@ cv10_arm_model_apply(struct cv10_arm_model *model,
 }
 
 void
+cv10_phone_arm_apply(struct cv10_arm_model *model,
+                     int64_t sample_ns,
+                     const struct xrt_space_relation *head,
+                     bool right,
+                     bool aims_from_top_edge,
+                     struct xrt_space_relation *grip)
+{
+	const struct xrt_quat body = grip->pose.orientation;
+	if (aims_from_top_edge) {
+		// Rotate controller forward (-Z) to the phone's top edge (+Y) in display coordinates.
+		const struct xrt_quat forward_to_top = {0.70710678f, 0, 0, 0.70710678f};
+		math_quat_rotate(&body, &forward_to_top, &grip->pose.orientation);
+	}
+	cv10_arm_model_apply(model, sample_ns, head, right, grip);
+	grip->pose.orientation = body;
+}
+
+void
 cv10_cf20_apply_aim_offset(struct xrt_space_relation *hand)
 {
 	const struct xrt_vec3 ray_offset = {0, 0.020f, -0.069f};

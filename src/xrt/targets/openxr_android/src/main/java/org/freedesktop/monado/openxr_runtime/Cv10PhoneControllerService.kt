@@ -233,11 +233,12 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         val yaw = (heading - orientation.yaw) * 0.5f
         val pitch = (centerPitch + orientation.pitch) * 0.5f
         val cy = cos(yaw); val sy = sin(yaw); val cp = cos(pitch); val sp = sin(pitch)
-        pose = Pose(sampleTime, cy * sp, sy * cp, -sy * sp, cy * cp, centerEpoch, orientation.grip(heading))
+        pose = Pose(sampleTime, cy * sp, sy * cp, -sy * sp, cy * cp, centerEpoch, orientation.grip(heading),
+                    orientation.aimsFromTopEdge)
     }
 
     private data class Pose(val time: Long, val x: Float, val y: Float, val z: Float, val w: Float, val centerEpoch: Int,
-                            val grip: Cv10PhoneRotation)
+                            val grip: Cv10PhoneRotation, val aimsFromTopEdge: Boolean)
 
     @Synchronized private fun readReport(values: FloatArray): Long {
         val pose = pose ?: return 0
@@ -253,6 +254,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         values[7] = 1f
         if (values.size > 14) {
             values[8] = pose.grip.x; values[9] = pose.grip.y; values[10] = pose.grip.z; values[11] = pose.grip.w
+            values[12] = if (pose.aimsFromTopEdge) 1f else 0f
             values[14] = pose.centerEpoch.toFloat()
         }
         if (values.size >= 18) {

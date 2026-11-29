@@ -108,6 +108,7 @@ struct cv10_controller
 	bool menu;
 	bool orientation_valid;
 	bool phone;
+	bool phone_aims_from_top_edge;
 	int battery_percent;
 	struct xrt_input samples[CV10_TOTAL_INPUT_COUNT];
 	int mode;
@@ -419,6 +420,7 @@ update_report_with_poses(struct cv10_controller *d,
 				struct xrt_space_relation body = relation;
 				body.pose.orientation = (struct xrt_quat){values[8], values[9], values[10], values[11]};
 				math_quat_normalize(&body.pose.orientation);
+				d->phone_aims_from_top_edge = values[12] != 0;
 				if (d->pose_ns > 0) derive_velocity(&d->previous_body, pose_ns - d->pose_ns, &body);
 				d->previous_body = body.pose.orientation;
 				m_relation_history_push(d->phone_grip_history, &body, pose_ns);
@@ -674,13 +676,6 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 	pose->aim_orientation = out->pose.orientation;
 	pose->aim_angular_velocity = out->angular_velocity;
 	pose->aim_velocity_valid = (out->relation_flags & XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT) != 0;
-	if (!d->kit && !d->fixed_position) {
-		struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
-		if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head) != XRT_SUCCESS) {
-			head = (struct xrt_space_relation)XRT_SPACE_RELATION_ZERO;
-		}
-		cv10_arm_model_apply(&d->arm, query, &head, d->right, out);
-	}
 	if (d->phone) {
 		struct xrt_space_relation body;
 		if (m_relation_history_get(d->phone_grip_history, query, &body) == M_RELATION_HISTORY_RESULT_INVALID) {
@@ -691,6 +686,17 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 		out->angular_velocity = body.angular_velocity;
 		out->relation_flags &= ~XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
 		out->relation_flags |= body.relation_flags & XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
+	}
+	if (!d->kit && !d->fixed_position) {
+		struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
+		if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head) != XRT_SUCCESS) {
+			head = (struct xrt_space_relation)XRT_SPACE_RELATION_ZERO;
+		}
+		if (d->phone) {
+			cv10_phone_arm_apply(&d->arm, query, &head, d->right, d->phone_aims_from_top_edge, out);
+		} else {
+			cv10_arm_model_apply(&d->arm, query, &head, d->right, out);
+		}
 	}
 	if (!d->kit) {
 		// Pin the estimated wrist and both orientations for all spaces at this display time.

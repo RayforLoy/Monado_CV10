@@ -30,3 +30,12 @@ cv10_arm_model_apply(struct cv10_arm_model *model,
                      const struct xrt_space_relation *head,
                      bool right,
                      struct xrt_space_relation *hand);
+
+/** Place the phone wrist using its physical pointing axis. Preserve the grip orientation. */
+void
+cv10_phone_arm_apply(struct cv10_arm_model *model,
+                     int64_t sample_ns,
+                     const struct xrt_space_relation *head,
+                     bool right,
+                     bool aims_from_top_edge,
+                     struct xrt_space_relation *grip);

@@ -20,6 +20,7 @@ fun main() {
     val s = sqrt(0.5f)
     val flat = floatArrayOf(0f, 0f, 0f, 1f)
     check(o.update(flat, Surface.ROTATION_0))
+    check(o.aimsFromTopEdge)
     expect(axis(o.grip(0f), 0f, 0f, 1f), 0f, 1f, 0f)
     expect(axis(o.grip(0f), 0f, 1f, 0f), 0f, 0f, -1f)
     val halfRoll = (Math.PI / 8).toFloat()
@@ -31,12 +32,14 @@ fun main() {
 
     o.reset()
     check(o.update(floatArrayOf(s, 0f, 0f, s), Surface.ROTATION_0))
+    check(!o.aimsFromTopEdge)
     expect(axis(o.grip(0f), 0f, 0f, 1f), 0f, 0f, 1f)
     expect(axis(o.grip(0f), 0f, 1f, 0f), 0f, 1f, 0f)
     check(abs(o.yaw) < 0.0001f && abs(o.pitch) < 0.0001f)
 
     o.reset()
     check(o.update(flat, Surface.ROTATION_90))
+    check(o.aimsFromTopEdge)
     expect(axis(o.grip(0f), 0f, 0f, 1f), 0f, 1f, 0f)
     expect(axis(o.grip(0f), 0f, 1f, 0f), 0f, 0f, -1f)
     println("PASS phone flat/upright, roll with a steady ray, horizontal recenter, rotated display axes")
