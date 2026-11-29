@@ -23,4 +23,7 @@
     <string name="cv10_map_reset">恢复默认</string>
     <string name="cv10_volume_service">Monado CV10 手机音量键</string>
     <string name="cv10_volume_service_description">仅在 Monado CV10 手机控制器启用时映射音量键。</string>
+    <string name="cv10_volume_service_enable_hint">请在系统无障碍设置中启用「%1$s」，以便用手机实体音量键触发扳机等手柄动作。服务关闭时，音量键会调节系统音量。</string>
+    <string name="cv10_volume_service_open_settings">打开无障碍设置</string>
+    <string name="cv10_volume_service_later">稍后</string>
 </resources>

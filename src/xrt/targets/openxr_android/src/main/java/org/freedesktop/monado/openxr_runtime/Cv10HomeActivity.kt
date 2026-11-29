@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.*
 import android.widget.*
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -63,6 +64,8 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private var queryAgain = false
     private var displayedStatus = ""
     private var promptedGlass: Int? = null
+    private var volumeKeyPrompt: AlertDialog? = null
+    private var volumeKeyPromptDismissed = false
     private val dm by lazy { getSystemService(DisplayManager::class.java) }
     private val usb by lazy { getSystemService(UsbManager::class.java) }
     private val refreshUi by lazy { Cv10RatePage(this) { displayedStatus = ""; if (isResumed) notifyDevice() } }
@@ -78,6 +81,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         section = state?.getInt("section", DEVICE) ?: DEVICE
         sub = state?.getInt("sub", 0) ?: 0
         promptedGlass = state?.takeIf { it.containsKey("prompted_glass") }?.getInt("prompted_glass")
+        volumeKeyPromptDismissed = state?.getBoolean("volume_key_prompt_dismissed") ?: false
         val wide = resources.configuration.screenWidthDp >= 600
         val root = LinearLayout(this).apply { orientation = if (wide) 0 else 1 }
         nav = if (wide) NavigationRailView(this) else BottomNavigationView(this)
@@ -118,6 +122,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out); out.putInt("section", section); out.putInt("sub",sub)
         promptedGlass?.let { out.putInt("prompted_glass",it) }
+        out.putBoolean("volume_key_prompt_dismissed", volumeKeyPromptDismissed)
     }
     override fun onResume() {
         super.onResume(); isResumed = true
@@ -129,13 +134,17 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         Cv10RefreshLease.recoverFromHome(this)
         refreshUi.resume()
         queryBroker(); render()
+        checkVolumeKeyService()
     }
     override fun onPause() {
         directLaunch.onPause(); isResumed = false; unregisterReceiver(changes); dm.unregisterDisplayListener(this)
         ui.removeCallbacks(refreshDevice); super.onPause()
     }
     override fun onStop() { directLaunch.cancel(); super.onStop() }
-    override fun onDestroy() { ui.removeCallbacksAndMessages(null); refreshUi.close(); appWorker.shutdownNow(); worker.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() {
+        volumeKeyPrompt?.dismiss()
+        ui.removeCallbacksAndMessages(null); refreshUi.close(); appWorker.shutdownNow(); worker.shutdownNow(); super.onDestroy()
+    }
     override fun onWindowFocusChanged(focus: Boolean) {
         super.onWindowFocusChanged(focus)
         if (focus && isResumed) {
@@ -202,6 +211,39 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         },deviceColumn())
     }
     internal fun message(text: String) { MaterialAlertDialogBuilder(this).setMessage(text).setPositiveButton(android.R.string.ok,null).show() }
+    private fun volumeKeyServiceEnabled(): Boolean {
+        val service = ComponentName(this, Cv10PhoneVolumeKeyService::class.java)
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        return enabled.orEmpty().split(':').any { ComponentName.unflattenFromString(it) == service }
+    }
+
+    private fun checkVolumeKeyService() {
+        if (volumeKeyServiceEnabled()) {
+            volumeKeyPromptDismissed = false
+            volumeKeyPrompt?.dismiss()
+            return
+        }
+        if (volumeKeyPromptDismissed || volumeKeyPrompt?.isShowing == true) return
+        volumeKeyPrompt = MaterialAlertDialogBuilder(this)
+            .setTitle(S.cv10_volume_service)
+            .setMessage(getString(S.cv10_volume_service_enable_hint, getString(S.cv10_volume_service)))
+            .setPositiveButton(S.cv10_volume_service_open_settings) { _, _ ->
+                volumeKeyPromptDismissed = true
+                openVolumeKeySettings()
+            }
+            .setNegativeButton(S.cv10_volume_service_later) { _, _ -> volumeKeyPromptDismissed = true }
+            .setOnCancelListener { volumeKeyPromptDismissed = true }
+            .show()
+    }
+
+    private fun openVolumeKeySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            message(getString(S.cv10_volume_service_enable_hint, getString(S.cv10_volume_service)))
+        }
+    }
+
     internal fun link(url: String) {
         try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) } catch (_: ActivityNotFoundException) { message(getString(S.desk_browser)) }
     }
@@ -376,6 +418,8 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             S.desk_input -> {
                 row(S.desk_manage) { showPhoneRoles() }
                 row(org.freedesktop.monado.ipc.R.string.cv10_pad_layout_title) { action(R.id.cv10_phone_pad_layout) }
+                val volumeStatus = if (volumeKeyServiceEnabled()) S.desk_granted else S.desk_denied
+                button(getString(S.cv10_volume_service) + " · " + getString(volumeStatus)) { openVolumeKeySettings() }
                 row(S.cv10_controller_title) { action(R.id.cv10_controller) }
                 row(S.cv10_map_title) { action(R.id.cv10_cf20_mapping) }
                 row(S.cv10_pose_settings) { child(S.cv10_pose_settings) }

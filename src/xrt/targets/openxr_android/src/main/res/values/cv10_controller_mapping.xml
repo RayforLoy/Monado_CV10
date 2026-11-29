@@ -23,4 +23,7 @@
     <string name="cv10_map_reset">Restore defaults</string>
     <string name="cv10_volume_service">Monado CV10 volume buttons</string>
     <string name="cv10_volume_service_description">Remaps only the volume keys when the Monado CV10 phone controller is active.</string>
+    <string name="cv10_volume_service_enable_hint">Enable %1$s in Accessibility settings to use the physical volume buttons for controller actions such as the trigger. While the service is off, the buttons adjust system volume.</string>
+    <string name="cv10_volume_service_open_settings">Open Accessibility settings</string>
+    <string name="cv10_volume_service_later">Not now</string>
 </resources>
