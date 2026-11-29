@@ -254,7 +254,9 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         button(getString(S.desk_allowoverlay) + " · " + getString(if (overlayAllowed) S.desk_granted else S.desk_denied)) {
             openOverlaySettings()
         }
-        row(S.desk_cable_update) { startActivity(Intent().setClassName(this, "org.cv10.cabletool.MainActivity")) }
+        button(getString(S.desk_cable_update)) {
+            startActivity(Intent().setClassName(this, "org.cv10.cabletool.MainActivity"))
+        }
     }
     internal fun displaySettings() {
         try { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
