@@ -4,7 +4,11 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
-**v0.1.4-rc.8** 的离线 3D 启动器用 OpenXR Actions 读取左右手的 `aim/pose`、确认和返回。手机激光沿机身长轴由顶部指向外侧。手机轻点经运行时成为标准确认动作，手机回正手势也使用运行时的手柄校准。运行时提供 `XR_EXT_render_model` 和 `XR_EXT_interaction_render_model` 时，启动器定位并绘制内置手机模型和已导入的 CF20 静态 GLB 模型。模型扩展不可用时仍可使用动作和射线。启动时会检查手机音量键服务并提示启用。[rc.8 安装包、配套工具与校验值](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.8)
+**v0.1.4-rc.9** 的 ARM64 预览包沿用 `org.cv10.monado.out_of_process.launcher_preview` 和既有签名。设备首页显示 CV10 协商输出，并集中提供头显录屏和系统服务。使用手机手柄时可长按菜单开始或停止录制，文件保存到相册的 `Movies/Monado CV10`。普通手机手柄申请 Android 竖屏，Xbox 界面申请横屏。CF20 和手机的激光俯仰角可在「设置 → 手柄与输入」分别调整。[rc.9 安装包、配套工具与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.9)
+
+首页的 Shizuku 一键配置可启用手机音量键服务、悬浮窗和持续高刷。Shizuku 未运行时会打开其管理器。新安装的虚拟瞳距为 71 mm，渲染分辨率为每眼 2240×2240，开启中心锐化，眼镜亮度为 4 档，Pocket XR 预览开启宽画布。既有安装优先读取用户设置。公开包包含项目生成的手机模型，支持导入已校准的 CF20 模型。原厂 6DoF 模型和定位模块可在本地构建时加入，见下文的构建参数。[Fold7 交接和实测](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/fold7-rc9-handoff-20261129.md)
+
+**v0.1.4-rc.8** 的离线 3D 启动器改用 OpenXR Actions 读取左右手的 `aim/pose`、确认和返回，并通过 `XR_EXT_render_model` 和 `XR_EXT_interaction_render_model` 绘制手柄。模型扩展不可用时仍可使用动作和射线。[rc.8 安装包、配套工具与校验值](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.8)
 
 手机外显截图有画面而镜片黑屏时，可用原版 Hello XR 和镜片实拍对照。Fold7 原厂线在重启外显后仍复现过黑屏，同一 Hello XR 会话在保留手机端、供电并重接眼镜端后恢复右镜。[黑屏对照与重接记录](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/device-openxr-check.md#11-月-29-日再次复现)
 
