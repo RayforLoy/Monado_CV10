@@ -29,6 +29,7 @@
 // 20: mapped actions, 21: other-hand actions, 22: CF20 stick curve or phone secondary hand enabled.
 #define CV10_CONTROLLER_REPORT_FLOATS 32
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
+#define CV10_CF20_VELOCITY_WINDOW_NS (30 * U_TIME_1MS_IN_NS)
 
 enum cv10_controller_input
 {
@@ -372,10 +373,20 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 					relation.pose.orientation = aligned;
 				}
 			}
-			// Global angular velocity from two complete, yaw-aligned orientations. The OEM
-			// raw gyro bytes also carry calibration bits and do not establish the OpenXR axes.
-			if (!d->kit && d->pose_ns > 0) {
+			if (phone && d->pose_ns > 0) {
 				derive_velocity(&d->previous_orientation, pose_ns - d->pose_ns, &relation);
+			} else if (!d->kit && !phone) {
+				// BLE delivers CF20 reports in uneven intervals. Estimate angular velocity
+				// across several reports and keep the latest measured orientation as the
+				// prediction origin so the window does not delay the measured pose.
+				const int64_t anchor_ns = pose_ns - CV10_CF20_VELOCITY_WINDOW_NS;
+				if (d->pose_ns > anchor_ns) {
+					struct xrt_space_relation anchor;
+					enum m_relation_history_result result = m_relation_history_get(d->history, anchor_ns, &anchor);
+					if (result == M_RELATION_HISTORY_RESULT_EXACT || result == M_RELATION_HISTORY_RESULT_INTERPOLATED) {
+						derive_velocity(&anchor.pose.orientation, CV10_CF20_VELOCITY_WINDOW_NS, &relation);
+					}
+				}
 			}
 			record_pose_timing(d, pose_ns);
 			d->previous_orientation = relation.pose.orientation;
