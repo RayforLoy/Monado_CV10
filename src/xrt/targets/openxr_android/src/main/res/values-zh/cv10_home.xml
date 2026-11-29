@@ -26,6 +26,14 @@
     <string name="desk_check">正在检查…</string>
     <string name="desk_retry">重新检查</string>
     <string name="desk_display">显示与画质</string>
+    <string name="cv10_glasses_brightness">眼镜亮度</string>
+    <string name="cv10_brightness_level">亮度 %1$d / 4</string>
+    <string name="cv10_brightness_reading">正在读取眼镜亮度…</string>
+    <string name="cv10_brightness_usb">请连接 CV10 眼镜并允许 USB 访问。</string>
+    <string name="cv10_brightness_failed">无法确认眼镜亮度，请重试。</string>
+    <string name="cv10_brightness_apply">应用</string>
+    <string name="cv10_brightness_retry">重试</string>
+    <string name="cv10_brightness_done">完成</string>
     <string name="desk_input">手柄与输入</string>
     <string name="desk_extensions">扩展功能</string>
     <string name="desk_diagnostics">诊断</string>

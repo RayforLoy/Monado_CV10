@@ -34,6 +34,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private lateinit var page: LinearLayout
     private lateinit var nav: NavigationBarView
     private val directLaunch = Cv10DirectLaunch(this)
+    private val brightnessUsb = Cv10UsbLaunch(this) { message(getString(S.cv10_brightness_usb)) }
     private var appsGeneration = 0
     private val appWorker = Executors.newSingleThreadExecutor()
     private val modelPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
@@ -134,7 +135,14 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     }
     override fun onStop() { directLaunch.cancel(); super.onStop() }
     override fun onDestroy() { ui.removeCallbacksAndMessages(null); refreshUi.close(); appWorker.shutdownNow(); worker.shutdownNow(); super.onDestroy() }
-    override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (focus && isResumed) { directLaunch.onWindowFocused(); notifyDevice() } }
+    override fun onWindowFocusChanged(focus: Boolean) {
+        super.onWindowFocusChanged(focus)
+        if (focus && isResumed) {
+            directLaunch.onWindowFocused()
+            brightnessUsb.onWindowFocused()
+            notifyDevice()
+        }
+    }
     private fun notifyDevice() { ui.removeCallbacks(refreshDevice); ui.postDelayed(refreshDevice,160) }
     override fun onDisplayAdded(id: Int) = notifyDevice()
     override fun onDisplayRemoved(id: Int) = notifyDevice()
@@ -253,6 +261,63 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         catch (_: ActivityNotFoundException) { message(getString(S.desk_displayhelp)) }
     }
     private fun child(id: Int) { sub=id; render() }
+    private fun showGlassesBrightness() {
+        if (brightnessUsb.requestIfMissing(::showGlassesBrightness)) return
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(16), dp(24), dp(4))
+        }
+        val status = TextView(this).apply { setText(S.cv10_brightness_reading) }
+        val slider = SeekBar(this).apply {
+            max = Cv10GlassesBrightness.MAX
+            isEnabled = false
+            contentDescription = getString(S.cv10_glasses_brightness)
+        }
+        content.addView(status)
+        content.addView(slider)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(S.cv10_glasses_brightness)
+            .setView(content)
+            .setNegativeButton(S.cv10_brightness_done, null)
+            .setPositiveButton(S.cv10_brightness_apply, null)
+            .show()
+        val apply = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+        var confirmed = Cv10GlassesBrightness.READ
+        fun load(level: Int) {
+            status.setText(S.cv10_brightness_reading)
+            slider.isEnabled = false
+            apply.isEnabled = false
+            worker.execute {
+                val result = Cv10GlassesBrightness.access(applicationContext, level)
+                runOnUiThread {
+                    if (isDestroyed || !dialog.isShowing) return@runOnUiThread
+                    if (result >= 0) {
+                        confirmed = result
+                        slider.progress = result
+                        slider.isEnabled = true
+                        status.text = getString(S.cv10_brightness_level, result)
+                    } else {
+                        confirmed = Cv10GlassesBrightness.READ
+                        status.setText(if (result == Cv10GlassesBrightness.UNAVAILABLE) S.cv10_brightness_usb else S.cv10_brightness_failed)
+                    }
+                    apply.setText(if (confirmed >= 0) S.cv10_brightness_apply else S.cv10_brightness_retry)
+                    apply.isEnabled = confirmed < 0
+                }
+            }
+        }
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(view: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    status.text = getString(S.cv10_brightness_level, progress)
+                    apply.isEnabled = progress != confirmed
+                }
+            }
+            override fun onStartTrackingTouch(view: SeekBar) = Unit
+            override fun onStopTrackingTouch(view: SeekBar) = Unit
+        })
+        apply.setOnClickListener { load(if (confirmed >= 0) slider.progress else Cv10GlassesBrightness.READ) }
+        load(Cv10GlassesBrightness.READ)
+    }
     private fun open(type: Class<*>) { startActivity(Intent(this,type)) }
     private fun action(id: Int) {
         val menu = PopupMenu(this,page).menu
@@ -296,6 +361,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             0 -> listOf(S.desk_display,S.desk_input,S.desk_extensions,S.desk_diagnostics,S.desk_about).forEach { id -> row(id) { child(id) } }
             S.desk_display -> {
                 row(S.desk_refresh) { child(S.desk_refresh) }
+                row(S.cv10_glasses_brightness) { showGlassesBrightness() }
                 row(S.cv10_ipd_title) { action(R.id.cv10_ipd) }
                 row(S.cv10_render_title) { action(R.id.cv10_render_quality) }
             }

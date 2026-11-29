@@ -92,10 +92,9 @@ public final class Cv10UsbReader {
     }
 
     private boolean openSensors(UsbDevice glass) {
-        for (int i=0; i<glass.getInterfaceCount(); i++) {
-            UsbInterface hid=glass.getInterface(i);
-            if (hid.getId()!=3 || hid.getAlternateSetting()!=0 || hid.getInterfaceClass()!=3 ||
-                hid.getInterfaceSubclass()!=0 || hid.getInterfaceProtocol()!=0) continue;
+        UsbInterface hid = Cv10GlassesBrightness.findInterface(glass);
+        if (hid == null) return false;
+        synchronized (Cv10GlassesBrightness.class) {
             for (int j=0; j<hid.getEndpointCount(); j++) {
                 UsbEndpoint ep=hid.getEndpoint(j);
                 if (ep.getType()!=UsbConstants.USB_ENDPOINT_XFER_INT || ep.getAddress()!=0x84 ||
@@ -109,6 +108,7 @@ public final class Cv10UsbReader {
                 packet=ByteBuffer.allocateDirect(ep.getMaxPacketSize()).order(ByteOrder.LITTLE_ENDIAN);
                 enabled=setSensor(5, 2)==5;
                 if (!enabled) { close(); return false; }
+                Cv10GlassesBrightness.attach(context, glass, port, iface.getId());
                 // CV10's wear sensor gates the backlight independently of the DP signal and IMU.
                 proximityEnabled = setSensor(5, 4) == 5;
                 if (proximityEnabled) {
@@ -182,14 +182,16 @@ public final class Cv10UsbReader {
         } catch (RuntimeException ignored) {}
         queued=false;
         if (request!=null) { request.close(); request=null; }
-        if (port!=null) {
-            try {
-                if (proximityEnabled) setSensor(6, 4);
-                if (enabled) Log.i(TAG,"CV10 IMU disable bytes="+setSensor(6, 2));
-            }
-            finally {
-                try { if (iface!=null) port.releaseInterface(iface); }
-                finally { port.close(); port=null; iface=null; enabled=false; proximityEnabled=false; }
+        synchronized (Cv10GlassesBrightness.class) {
+            if (port != null) {
+                Cv10GlassesBrightness.detach(port);
+                try {
+                    if (proximityEnabled) setSensor(6, 4);
+                    if (enabled) Log.i(TAG,"CV10 IMU disable bytes="+setSensor(6, 2));
+                } finally {
+                    try { if (iface!=null) port.releaseInterface(iface); }
+                    finally { port.close(); port=null; iface=null; enabled=false; proximityEnabled=false; }
+                }
             }
         }
     }

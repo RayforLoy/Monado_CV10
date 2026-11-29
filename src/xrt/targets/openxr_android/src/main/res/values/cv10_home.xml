@@ -26,6 +26,14 @@
     <string name="desk_check">Checking…</string>
     <string name="desk_retry">Try again</string>
     <string name="desk_display">Display &amp; quality</string>
+    <string name="cv10_glasses_brightness">Glasses brightness</string>
+    <string name="cv10_brightness_level">Brightness level %1$d of 4</string>
+    <string name="cv10_brightness_reading">Checking glasses brightness…</string>
+    <string name="cv10_brightness_usb">Connect the CV10 glasses and allow USB access.</string>
+    <string name="cv10_brightness_failed">Could not verify the glasses brightness. Try again.</string>
+    <string name="cv10_brightness_apply">Apply</string>
+    <string name="cv10_brightness_retry">Retry</string>
+    <string name="cv10_brightness_done">Done</string>
     <string name="desk_input">Controllers &amp; input</string>
     <string name="desk_extensions">Extensions</string>
     <string name="desk_diagnostics">Diagnostics</string>
