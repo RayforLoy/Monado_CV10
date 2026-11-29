@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cv10_controller.h"
 #include "cv10_cf20_pose_cache.h"
+#include "cv10_cf20_pose_filter.h"
 #include "cv10_pose_models.h"
 #include "cv10_touchpad.h"
 #include "cv10_device.h"
@@ -29,7 +30,6 @@
 // 20: mapped actions, 21: other-hand actions, 22: CF20 stick curve or phone secondary hand enabled.
 #define CV10_CONTROLLER_REPORT_FLOATS 32
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
-#define CV10_CF20_VELOCITY_WINDOW_NS (30 * U_TIME_1MS_IN_NS)
 
 enum cv10_controller_input
 {
@@ -91,6 +91,7 @@ struct cv10_controller
 	struct xrt_device *head;
 	struct cv10_arm_model arm;
 	struct cv10_cf20_pose_cache grip_cache;
+	struct cv10_cf20_pose_filter cf20_pose;
 	struct xrt_vec3 fixed_origin;
 	uint16_t link_epoch;
 	uint16_t home_epoch;
@@ -111,7 +112,7 @@ struct cv10_controller
 	struct xrt_quat previous_orientation;
 	struct xrt_quat previous_body;
 	int64_t perf_first_ns, perf_last_ns, perf_worst_gap_ns;
-	unsigned perf_samples, perf_queries;
+	unsigned perf_samples, perf_queries, perf_resampled;
 	bool timing;
 	struct xrt_system_roles roles;
 	unsigned cf20_index, phone_index;
@@ -149,6 +150,7 @@ clear_pose_history_locked(struct cv10_controller *d)
 	if (d->phone_grip_history) m_relation_history_clear(d->phone_grip_history);
 	d->pose_ns = 0;
 	d->arm = (struct cv10_arm_model){0};
+	d->cf20_pose = (struct cv10_cf20_pose_filter){0};
 	cv10_cf20_pose_cache_clear(&d->grip_cache);
 }
 
@@ -275,9 +277,13 @@ record_pose_timing(struct cv10_controller *d, int64_t pose_ns)
 		U_LOG_I("CV10 hand timing %s: %.1f samples/s, %.1f distinct queries/s, worst input gap %.1f ms, age %.1f ms",
 		        d->base.str, d->perf_samples / window_s, d->perf_queries / window_s,
 		        d->perf_worst_gap_ns * 1e-6, (os_monotonic_get_ns() - pose_ns) * 1e-6);
+		if (!d->phone) {
+			U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s", d->perf_resampled / window_s);
+		}
 		d->perf_first_ns = pose_ns;
 		d->perf_samples = 0;
 		d->perf_queries = 0;
+		d->perf_resampled = 0;
 		d->perf_worst_gap_ns = 0;
 	}
 	d->perf_samples++;
@@ -292,7 +298,7 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 			clear_pose_history_locked(d);
 			memset(d->samples, 0, sizeof(d->samples));
 			d->perf_first_ns = d->perf_last_ns = d->perf_worst_gap_ns = 0;
-			d->perf_samples = d->perf_queries = 0;
+			d->perf_samples = d->perf_queries = d->perf_resampled = 0;
 		}
 		d->report_ns = 0;
 		d->orientation_valid = false;
@@ -373,24 +379,20 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 					relation.pose.orientation = aligned;
 				}
 			}
-			if (phone && d->pose_ns > 0) {
-				derive_velocity(&d->previous_orientation, pose_ns - d->pose_ns, &relation);
-			} else if (!d->kit && !phone) {
-				// BLE delivers CF20 reports in uneven intervals. Estimate angular velocity
-				// across several reports and keep the latest measured orientation as the
-				// prediction origin so the window does not delay the measured pose.
-				const int64_t anchor_ns = pose_ns - CV10_CF20_VELOCITY_WINDOW_NS;
-				if (d->pose_ns > anchor_ns) {
-					struct xrt_space_relation anchor;
-					enum m_relation_history_result result = m_relation_history_get(d->history, anchor_ns, &anchor);
-					if (result == M_RELATION_HISTORY_RESULT_EXACT || result == M_RELATION_HISTORY_RESULT_INTERPOLATED) {
-						derive_velocity(&anchor.pose.orientation, CV10_CF20_VELOCITY_WINDOW_NS, &relation);
-					}
-				}
-			}
 			record_pose_timing(d, pose_ns);
-			d->previous_orientation = relation.pose.orientation;
-			m_relation_history_push(d->history, &relation, pose_ns);
+			if (!phone && !d->kit) {
+				if (pose_ns - d->pose_ns > CV10_CF20_POSE_RESET_GAP_NS) {
+					cv10_cf20_pose_cache_clear(&d->grip_cache);
+				}
+				unsigned added = cv10_cf20_pose_filter_push(&d->cf20_pose, d->history, &relation, pose_ns);
+				if (d->timing) d->perf_resampled += added;
+			} else {
+				if (phone && d->pose_ns > 0) {
+					derive_velocity(&d->previous_orientation, pose_ns - d->pose_ns, &relation);
+				}
+				d->previous_orientation = relation.pose.orientation;
+				m_relation_history_push(d->history, &relation, pose_ns);
+			}
 			d->pose_ns = pose_ns;
 		} else if (!valid && d->orientation_valid) {
 			clear_pose_history_locked(d);
@@ -594,7 +596,10 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 	// so a fresh locate call advances between source reports without extrapolating a stale hand.
 	const int64_t latest = d->pose_ns + (d->kit ? 0 : CV10_CONTROLLER_PREDICTION_NS);
 	const int64_t query = at_ns > latest ? latest : at_ns;
-	if (m_relation_history_get(d->history, query, out) == M_RELATION_HISTORY_RESULT_INVALID) {
+	const bool found = !d->phone && !d->kit
+	                       ? cv10_cf20_pose_filter_get(&d->cf20_pose, d->history, query, out)
+	                       : m_relation_history_get(d->history, query, out) != M_RELATION_HISTORY_RESULT_INVALID;
+	if (!found) {
 		out->pose.orientation.w = 1;
 		return;
 	}
