@@ -135,7 +135,7 @@ public final class Cv10KitActivity extends Activity {
                     () -> stopService(new Intent(this, Cv10KitTrackingService.class)));
             trackingStatus = addOutput(content);
         }
-        if (Cv10KitSlam.module(this).isFile()) slamStatus.setText("Huawei SLAM module imported.");
+        if (Cv10KitSlam.available(this)) slamStatus.setText("Huawei SLAM module available · 原厂 SLAM 模块已就绪");
         refresh();
     }
 
@@ -205,7 +205,7 @@ public final class Cv10KitActivity extends Activity {
         }
         if (operation == HidAction.HEAD_SLAM || operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT) {
             if (camera != null || cameraSave != null || slamWorker != null) return;
-            if (!Cv10KitSlam.module(this).isFile()) {
+            if (!Cv10KitSlam.available(this)) {
                 hidStatus.setText("Import the original ARM64 libarvr_slam.so first.");
                 return;
             }
@@ -414,7 +414,7 @@ public final class Cv10KitActivity extends Activity {
                 Cv10KitCalibration.locatorCameras(locator.data), Cv10KitCalibration.locatorImu(locator.data));
         HeadSample sample = new HeadSample();
         Thread job = Thread.currentThread();
-        try (Cv10KitSlam slam = new Cv10KitSlam(Cv10KitSlam.module(this), parameters)) {
+        try (Cv10KitSlam slam = new Cv10KitSlam(this, parameters)) {
             main.post(() -> {
                 if (job.isInterrupted() || isFinishing() || isDestroyed()) return;
                 if (camera != null || cameraSave != null) {
@@ -604,7 +604,7 @@ public final class Cv10KitActivity extends Activity {
             return;
         }
         if (slamWorker != null || hidWorker != null && requestedHid == HidAction.HEAD_SLAM) return;
-        if (operation == REPLAY_SLAM_PARAMETERS && !Cv10KitSlam.module(this).isFile()) {
+        if (operation == REPLAY_SLAM_PARAMETERS && !Cv10KitSlam.available(this)) {
             slamStatus.setText("Import the original ARM64 libarvr_slam.so first.");
             return;
         }

@@ -177,7 +177,7 @@ Fold7 上的 CV10 Compute 合成使用同时支持图形和计算的 Vulkan 队�
 
 - **更多选项 → CV10 蓝牙手柄** 提供 CF20 的扫描、配对和输入诊断。系统提示时允许附近设备访问。
 - **第三方 OpenXR 应用中的 CF20 回正**　首次连接时，把手柄前端沿视线水平指向前方。没有保存过贴合校准的 CF20 会用头显的水平方向对齐右手的握持与瞄准姿态。游戏或影院内想调整正前方时，面向目标、手柄前指，长按手柄 Home 约一秒。运行时重设当前应用的 `LOCAL` 和 `LOCAL_FLOOR` 水平朝向，并对齐手柄；该次手柄偏移只在本次连接有效。使用 `STAGE` 的固定场地和应用自己锁定的内容有各自的坐标原点。3D 启动器内的相同长按由启动器处理，继续同时回正菜单与指针。
-- **CV10 蓝牙手柄 → Huawei 6DoF Kit · 定位交互套件** 提供校准读取、Y8 双目、头部定位和左右手柄的实验入口。运行原厂头部 SLAM 需要用户自行导入对应的 ARM64 `libarvr_slam.so`。套件的头手完整 6DoF 尚待真机验收。[连接与校准流程](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/controller/README.md)
+- **扩展功能 → Huawei 6DoF Kit** 提供校准读取、Y8 双目、头部定位和左右手柄的实验入口。本地构建可内置校验后的原厂 ARM64 头显 SLAM、手柄追踪库和模型。界面保留手动导入。实时定位依然从所接套件读取标定值，完整 6DoF 尚待真机验收。[连接与校准流程](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/controller/README.md)
 
 ## 原厂手机线
 
@@ -230,6 +230,10 @@ Windows 使用 JDK 17、Python 3、Android SDK Platform 35、Build Tools 34.0.0�
 公开 APK 支持在 Monado CV10 首页的「更多选项 → 导入已校准的 CF20 手柄模型」选择本地 GLB。运行时校验文件摘要，保存到应用私有目录。重新打开 OpenXR 应用后，使用真实 CF20 的那只手可以提供模型。未导入时，CF20 的按键、瞄准和握持位姿仍可用。手机触控板启用并产生姿态后，运行时可独立提供随包分发的手机模型。提取步骤和已校准文件的摘要见[模型说明](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-company-handoff/controller/cf20-openxr-model.md)。
 
 自行构建可指定 `-Pcv10ControllerModel=D:/path/to/cf20.glb` 嵌入本地 CF20 模型。CF20 模型以握持点为原点，按键朝上，前端朝 OpenXR 局部 −Z。指定 `-Pcv10KitControllerModelDir=D:/path/to/kit-models` 可嵌入套件的两个握持坐标 GLB，目录中应有 `cv10_kit_left.glb` 和 `cv10_kit_right.glb`。启用双手定位后，两只 6DoF 手柄按各自的跟踪位姿提供模型。
+
+本地构建可指定 `-Pcv10KitSdkAssets=D:/path/to/kit-assets`。在该目录的 `cv10-kit-sdk/` 下放置已核对摘要的 `libarvr_slam.so`、`libVR6Dof.so`、`libc++_shared.so`、`libhiai_ir.so`、`libhiai.so`、`libhcl.so`、`libhiai_hcl_model_runtime.so`、`SDmmm1_fp16_480_640.om` 和按套件文档生成的 `hand-config.bin`。运行时在使用定位功能时校验并从 APK 解出所需的资源。
+
+CV10 初始设置沿用 Fold7 的验收配置，虚拟瞳距 71 mm、单眼渲染 2240×2240、开启中心锐化、眼镜亮度 4 档。Pocket XR 预览初始开启宽画布。已有用户设置优先，系统服务和权限按设备在首页授权。
 
 公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格局部 +Z 指向屏幕正面，+Y 指向手机顶边。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算。
 

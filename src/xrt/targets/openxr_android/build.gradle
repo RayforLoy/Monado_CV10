@@ -173,12 +173,33 @@ if (project.hasProperty("sharedStl") && project.getProperty("sharedStl")) {
 
 def cv10ApplicationId = 'org.cv10.monado'
 def cv10LauncherPreview = project.findProperty('cv10LauncherPreview') == 'true'
+def cv10KitSdkAssets = project.findProperty('cv10KitSdkAssets')
+def bundledKitAssets = layout.buildDirectory.dir('generated/cv10-kit-sdk-assets')
+if (cv10KitSdkAssets) {
+    def sdkAssets = rootProject.file(cv10KitSdkAssets)
+    def requiredAssets = ['libarvr_slam.so', 'hand-config.bin', 'SDmmm1_fp16_480_640.om', 'libc++_shared.so',
+                          'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so', 'libVR6Dof.so']
+        .collect { "cv10-kit-sdk/${it}".toString() }
+    def missingAssets = requiredAssets.findAll { !new File(sdkAssets, it).isFile() }
+    if (missingAssets) {
+        throw new GradleException("Incomplete CV10 kit assets: ${missingAssets.join(', ')}")
+    }
+    def copyCv10KitAssets = tasks.register('copyCv10KitAssets', Sync) {
+        from sdkAssets
+        include requiredAssets
+        into bundledKitAssets
+    }
+    preBuild.dependsOn(copyCv10KitAssets)
+}
 
 android {
     compileSdk project.sharedCompileSdk
     buildToolsVersion = buildToolsVersion
 
     ndkVersion "${ndk_version}"
+    if (cv10KitSdkAssets) {
+        sourceSets.main.assets.srcDir(bundledKitAssets)
+    }
 
     def cv10Abi = project.findProperty('cv10Abi')
     defaultConfig {

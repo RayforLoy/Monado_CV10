@@ -188,7 +188,7 @@ class Cv10PocketXrPreviewActivity : Activity(), Cv10ExternalPresentation {
         val previewSettings = getPreferences(MODE_PRIVATE)
         wideCanvas = CheckBox(this).apply {
             setText(R.string.cv10_pocket_wide_canvas)
-            isChecked = previewSettings.getBoolean(PREF_WIDE_CANVAS, false)
+            isChecked = previewSettings.getBoolean(PREF_WIDE_CANVAS, true)
             setOnCheckedChangeListener { _, checked ->
                 previewSettings.edit().putBoolean(PREF_WIDE_CANVAS, checked).apply()
             }

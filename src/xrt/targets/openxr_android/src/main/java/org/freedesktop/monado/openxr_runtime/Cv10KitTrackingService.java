@@ -195,7 +195,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                 handsParameters = Cv10KitHandParameters.encode(Cv10KitHands.template(this), parameters,
                         cameras[0], imu, left, right);
             }
-            try (Cv10KitSlam slam = new Cv10KitSlam(Cv10KitSlam.module(this), parameters)) {
+            try (Cv10KitSlam slam = new Cv10KitSlam(this, parameters)) {
                 try (Cv10KitHands hands = useHands ? new Cv10KitHands(this, handsParameters) : null) {
                     status = hands == null ? "Starting external Y8 camera for OpenXR head tracking…"
                             : "Hand tracker loaded. Starting external Y8 camera…";
