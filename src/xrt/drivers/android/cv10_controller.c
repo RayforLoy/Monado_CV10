@@ -29,7 +29,9 @@
 // 15..19: raw battery, button mask, trackpad X/Y, role mode; physical CF20 only.
 // 20: mapped actions, 21: other-hand actions, 22: CF20 stick curve or phone secondary hand enabled.
 #define CV10_CONTROLLER_REPORT_FLOATS 32
+#define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
+#define CV10_CF20_CLOCK_ALLOWANCE_NS (12 * U_TIME_1MS_IN_NS)
 
 enum cv10_controller_input
 {
@@ -112,7 +114,8 @@ struct cv10_controller
 	struct xrt_quat previous_orientation;
 	struct xrt_quat previous_body;
 	int64_t perf_first_ns, perf_last_ns, perf_worst_gap_ns;
-	unsigned perf_samples, perf_queries, perf_resampled;
+	int64_t perf_excess_prediction_ns;
+	unsigned perf_samples, perf_queries, perf_clamped, perf_resampled;
 	bool timing;
 	struct xrt_system_roles roles;
 	unsigned cf20_index, phone_index;
@@ -277,12 +280,19 @@ record_pose_timing(struct cv10_controller *d, int64_t pose_ns)
 		U_LOG_I("CV10 hand timing %s: %.1f samples/s, %.1f distinct queries/s, worst input gap %.1f ms, age %.1f ms",
 		        d->base.str, d->perf_samples / window_s, d->perf_queries / window_s,
 		        d->perf_worst_gap_ns * 1e-6, (os_monotonic_get_ns() - pose_ns) * 1e-6);
+		if (d->perf_queries > 0) {
+			U_LOG_I("CV10 hand prediction %s: %u/%u queries capped, mean capped shortfall %.1f ms",
+			        d->base.str, d->perf_clamped, d->perf_queries,
+			        d->perf_clamped == 0 ? 0.0 : d->perf_excess_prediction_ns * 1e-6 / d->perf_clamped);
+		}
 		if (!d->phone) {
 			U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s", d->perf_resampled / window_s);
 		}
 		d->perf_first_ns = pose_ns;
 		d->perf_samples = 0;
 		d->perf_queries = 0;
+		d->perf_clamped = 0;
+		d->perf_excess_prediction_ns = 0;
 		d->perf_resampled = 0;
 		d->perf_worst_gap_ns = 0;
 	}
@@ -290,7 +300,43 @@ record_pose_timing(struct cv10_controller *d, int64_t pose_ns)
 }
 
 static void
-update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, const float *values)
+push_cf20_pose_locked(struct cv10_controller *d, const float *quaternion, int64_t pose_ns)
+{
+	if (pose_ns <= d->pose_ns) return;
+	struct xrt_space_relation relation = XRT_SPACE_RELATION_ZERO;
+	relation.pose.orientation = (struct xrt_quat){quaternion[0], quaternion[1], quaternion[2], quaternion[3]};
+	math_quat_normalize(&relation.pose.orientation);
+	relation.relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
+	                          XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
+	                          XRT_SPACE_RELATION_POSITION_VALID_BIT;
+	if (d->fixed_position) {
+		relation.pose.position = d->fixed_origin;
+		if (!d->right) relation.pose.position.x *= -1;
+	}
+	if (d->cf20_yaw != 0.0f) {
+		const struct xrt_vec3 up = {0, 1, 0};
+		struct xrt_quat alignment, aligned;
+		math_quat_from_angle_vector(d->cf20_yaw, &up, &alignment);
+		math_quat_rotate(&alignment, &relation.pose.orientation, &aligned);
+		relation.pose.orientation = aligned;
+	}
+	if (pose_ns - d->pose_ns > CV10_CF20_POSE_RESET_GAP_NS) {
+		cv10_cf20_pose_cache_clear(&d->grip_cache);
+	}
+	record_pose_timing(d, pose_ns);
+	unsigned added = cv10_cf20_pose_filter_push(&d->cf20_pose, d->history, &relation, pose_ns);
+	if (d->timing) d->perf_resampled += added;
+	d->pose_ns = pose_ns;
+}
+
+static void
+update_report_with_poses(struct cv10_controller *d,
+                         int64_t timestamp,
+                         int64_t pose_ns,
+                         const float *values,
+                         const jlong *batch_times,
+                         const float *batch_quaternions,
+                         size_t batch_count)
 {
 	os_thread_helper_lock(&d->worker);
 	if (!report_is_fresh(timestamp) || (d->buttons_only && values[22] == 0)) {
@@ -298,7 +344,8 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 			clear_pose_history_locked(d);
 			memset(d->samples, 0, sizeof(d->samples));
 			d->perf_first_ns = d->perf_last_ns = d->perf_worst_gap_ns = 0;
-			d->perf_samples = d->perf_queries = d->perf_resampled = 0;
+			d->perf_samples = d->perf_queries = d->perf_clamped = d->perf_resampled = 0;
+			d->perf_excess_prediction_ns = 0;
 		}
 		d->report_ns = 0;
 		d->orientation_valid = false;
@@ -324,8 +371,9 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 		const uint16_t home_epoch = !d->kit ? (uint16_t)values[14] : 0;
 		const bool moved_origin = fixed_position &&
 		    (d->fixed_origin.x != values[10] || d->fixed_origin.y != values[11] || d->fixed_origin.z != values[12]);
-		if (d->cf20_yaw != yaw || d->fixed_position != fixed_position || moved_origin ||
-		    d->link_epoch != link_epoch || d->home_epoch != home_epoch) {
+		const bool reset_pose = d->cf20_yaw != yaw || d->fixed_position != fixed_position || moved_origin ||
+		                        d->link_epoch != link_epoch || d->home_epoch != home_epoch;
+		if (reset_pose) {
 			clear_pose_history_locked(d);
 			d->report_ns = 0;
 			d->fixed_position = fixed_position;
@@ -349,7 +397,15 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 		d->menu = menu;
 		d->report_ns = timestamp;
 		bool valid = !d->buttons_only && values[4] != 0 && report_is_fresh(pose_ns);
-		if (valid && pose_ns > d->pose_ns) {
+		if (valid && !phone && !d->kit) {
+			// Older poses belong to the previous coordinate system when a recenter is observed.
+			if (!reset_pose) {
+				for (size_t i = 0; i < batch_count; ++i) {
+					push_cf20_pose_locked(d, &batch_quaternions[4 * i], batch_times[i]);
+				}
+			}
+			push_cf20_pose_locked(d, values, pose_ns);
+		} else if (valid && pose_ns > d->pose_ns) {
 			struct xrt_space_relation relation = XRT_SPACE_RELATION_ZERO;
 			relation.pose.orientation = (struct xrt_quat){values[0], values[1], values[2], values[3]};
 			math_quat_normalize(&relation.pose.orientation);
@@ -366,33 +422,13 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 				if (d->pose_ns > 0) derive_velocity(&d->previous_body, pose_ns - d->pose_ns, &body);
 				d->previous_body = body.pose.orientation;
 				m_relation_history_push(d->phone_grip_history, &body, pose_ns);
-			} else {
-				if (fixed_position) {
-					relation.pose.position = d->fixed_origin;
-					if (!d->right) relation.pose.position.x *= -1;
-				}
-				if (yaw != 0.0f) {
-					const struct xrt_vec3 up = {0, 1, 0};
-					struct xrt_quat alignment, aligned;
-					math_quat_from_angle_vector(yaw, &up, &alignment);
-					math_quat_rotate(&alignment, &relation.pose.orientation, &aligned);
-					relation.pose.orientation = aligned;
-				}
 			}
 			record_pose_timing(d, pose_ns);
-			if (!phone && !d->kit) {
-				if (pose_ns - d->pose_ns > CV10_CF20_POSE_RESET_GAP_NS) {
-					cv10_cf20_pose_cache_clear(&d->grip_cache);
-				}
-				unsigned added = cv10_cf20_pose_filter_push(&d->cf20_pose, d->history, &relation, pose_ns);
-				if (d->timing) d->perf_resampled += added;
-			} else {
-				if (phone && d->pose_ns > 0) {
-					derive_velocity(&d->previous_orientation, pose_ns - d->pose_ns, &relation);
-				}
-				d->previous_orientation = relation.pose.orientation;
-				m_relation_history_push(d->history, &relation, pose_ns);
+			if (phone && d->pose_ns > 0) {
+				derive_velocity(&d->previous_orientation, pose_ns - d->pose_ns, &relation);
 			}
+			d->previous_orientation = relation.pose.orientation;
+			m_relation_history_push(d->history, &relation, pose_ns);
 			d->pose_ns = pose_ns;
 		} else if (!valid && d->orientation_valid) {
 			clear_pose_history_locked(d);
@@ -400,6 +436,12 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 		d->orientation_valid = valid;
 	}
 	os_thread_helper_unlock(&d->worker);
+}
+
+static void
+update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, const float *values)
+{
+	update_report_with_poses(d, timestamp, pose_ns, values, NULL, NULL, 0);
 }
 
 static void
@@ -482,7 +524,7 @@ controller_worker(void *ptr)
 	if (open == NULL) {
 		goto done;
 	}
-	jmethodID read = (*env)->GetMethodID(env, cls, "read", "([F)J");
+	jmethodID read = (*env)->GetMethodID(env, cls, "read", "([F[J[F)J");
 	if (read == NULL) {
 		goto done;
 	}
@@ -493,7 +535,9 @@ controller_worker(void *ptr)
 		goto done;
 	}
 	jfloatArray buffer = (*env)->NewFloatArray(env, CV10_CONTROLLER_REPORT_FLOATS);
-	if (buffer == NULL) {
+	jlongArray batch_times = (*env)->NewLongArray(env, 2 + CV10_CF20_POSE_BATCH_CAPACITY);
+	jfloatArray batch_quats = (*env)->NewFloatArray(env, 4 * CV10_CF20_POSE_BATCH_CAPACITY);
+	if (buffer == NULL || batch_times == NULL || batch_quats == NULL) {
 		goto done;
 	}
 	jobject reader = (*env)->CallStaticObjectMethod(env, cls, open, context);
@@ -516,7 +560,7 @@ controller_worker(void *ptr)
 				if (clear_exception(env) || !reader) goto done;
 			}
 		}
-		int64_t timestamp = (*env)->CallLongMethod(env, reader, read, buffer);
+		int64_t timestamp = (*env)->CallLongMethod(env, reader, read, buffer, batch_times, batch_quats);
 		if (clear_exception(env)) {
 			break;
 		}
@@ -524,11 +568,21 @@ controller_worker(void *ptr)
 		if (current != 0) {
 			// Calibration and Home epochs can change between two BLE notifications.
 			float values[CV10_CONTROLLER_REPORT_FLOATS];
+			jlong header[2]; // Count and newest pose time.
 			(*env)->GetFloatArrayRegion(env, buffer, 0, CV10_CONTROLLER_REPORT_FLOATS, values);
-			if (clear_exception(env)) {
+			(*env)->GetLongArrayRegion(env, batch_times, 0, 2, header);
+			if (clear_exception(env) || header[0] < 0 || header[0] > CV10_CF20_POSE_BATCH_CAPACITY) {
 				break;
 			}
-			update_report(d, current, current, values);
+			const jsize count = (jsize)header[0];
+			jlong times[CV10_CF20_POSE_BATCH_CAPACITY];
+			float quats[4 * CV10_CF20_POSE_BATCH_CAPACITY];
+			if (count > 0) {
+				(*env)->GetLongArrayRegion(env, batch_times, 2, count, times);
+				(*env)->GetFloatArrayRegion(env, batch_quats, 0, 4 * count, quats);
+				if (clear_exception(env)) break;
+			}
+			update_report_with_poses(d, current, header[1], values, times, quats, count);
 		} else if (previous != 0) {
 			update_report(d, 0, 0, NULL);
 		}
@@ -591,11 +645,25 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 		return;
 	}
 
-	if (d->timing) d->perf_queries++;
 	// Polling may be faster than the IMU/BLE. Use the last velocity for a bounded prediction
 	// so a fresh locate call advances between source reports without extrapolating a stale hand.
-	const int64_t latest = d->pose_ns + (d->kit ? 0 : CV10_CONTROLLER_PREDICTION_NS);
+	int64_t latest = d->pose_ns + (d->kit ? 0 : CV10_CONTROLLER_PREDICTION_NS);
+	if (!d->phone && !d->kit) {
+		// The reconstructed orientation can precede BLE delivery. Keep the original limit
+		// relative to delivery, and bound extra extrapolation to about one CV10 frame.
+		const int64_t delay_ns = d->report_ns - d->pose_ns;
+		if (delay_ns > 0) {
+			latest += delay_ns < CV10_CF20_CLOCK_ALLOWANCE_NS ? delay_ns : CV10_CF20_CLOCK_ALLOWANCE_NS;
+		}
+	}
 	const int64_t query = at_ns > latest ? latest : at_ns;
+	if (d->timing) {
+		d->perf_queries++;
+		if (at_ns > query) {
+			d->perf_clamped++;
+			d->perf_excess_prediction_ns += at_ns - query;
+		}
+	}
 	const bool found = !d->phone && !d->kit
 	                       ? cv10_cf20_pose_filter_get(&d->cf20_pose, d->history, query, out)
 	                       : m_relation_history_get(d->history, query, out) != M_RELATION_HISTORY_RESULT_INVALID;

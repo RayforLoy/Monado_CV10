@@ -21,6 +21,7 @@ public final class Cv10ControllerReader {
     private static final String SCREENSHOT_TAG = "Cv10ScreenshotChord";
     private final Cv10ControllerLauncherInput launcherInput;
     private final Cv10ControllerLink link;
+    private final Cv10Cf20PoseQueue poseQueue = new Cv10Cf20PoseQueue();
     private final Context context;
     private final String address;
     private final SharedPreferences simulation;
@@ -49,6 +50,7 @@ public final class Cv10ControllerReader {
             @Override
             public void onReady(boolean ready) {
                 if (!ready) {
+                    poseQueue.clear();
                     abortPositionCalibration();
                     mapping.reset();
                     lastScreenshotButtons = 0;
@@ -74,6 +76,7 @@ public final class Cv10ControllerReader {
                     launcherInput.onInput(sample, mapping.homeDown());
                     if (screenshot) MonadoView.captureCv10Screenshot(context);
                 }
+                poseQueue.add(sample);
             }
         }) : null;
     }
@@ -150,8 +153,8 @@ public final class Cv10ControllerReader {
     }
 
     /** Returns zero without an input report; otherwise returns the local monotonic receipt time. */
-    public long read(float[] values) {
-        Cv10ControllerLink.Sample sample = link == null ? null : link.latestInput;
+    public long read(float[] values, long[] poseTimes, float[] quaternions) {
+        Cv10ControllerLink.Sample sample = poseQueue.drain(poseTimes, quaternions);
         if (sample == null || sample.report == null || System.nanoTime() - sample.arrivalNs > REPORT_TIMEOUT_NS) {
             Cv10ControllerRoles.noteCf20Report(0);
             calibration.reset();
@@ -220,7 +223,8 @@ public final class Cv10ControllerReader {
             lastGyroLog = sample.arrivalNs;
             Log.d("Cv10Cf20Gyro", "ns=" + sample.arrivalNs + " q=" + report.x + "," + report.y + "," +
                     report.z + "," + report.w + " sdkGyro=" + report.gyroX + "," + report.gyroY + "," +
-                    report.gyroZ + " calibration=" + report.stillnessDone + "," + report.figureEightDone);
+                    report.gyroZ + " calibration=" + report.stillnessDone + "," + report.figureEightDone +
+                    " poseNs=" + poseTimes[1] + " batch=" + poseTimes[0]);
         }
         float yaw = heading.resolve(linkGeneration, homeGeneration,
                 values[8], head, sample.arrivalNs, report);
