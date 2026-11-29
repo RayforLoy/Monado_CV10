@@ -288,11 +288,13 @@ record_pose_timing(struct cv10_controller *d, int64_t pose_ns)
 			        d->perf_clamped == 0 ? 0.0 : d->perf_excess_prediction_ns * 1e-6 / d->perf_clamped);
 		}
 		if (!d->phone) {
-		U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s (interpolation %s, Kalman %s, prediction %s)",
+			U_LOG_I("CV10 CF20 pose history: %.1f resampled poses/s (interpolation %s, Kalman %s, prediction %s, "
+			        "buffer %s)",
 			        d->perf_resampled / window_s,
 			        (d->cf20_pose.options & CV10_CF20_INTERPOLATE) ? "on" : "off",
 		        (d->cf20_pose.options & CV10_CF20_KALMAN) ? "on" : "off",
-		        (d->cf20_pose.options & CV10_CF20_PREDICT) ? "on" : "off");
+			        (d->cf20_pose.options & CV10_CF20_PREDICT) ? "on" : "off",
+			        cv10_cf20_pose_buffer_active(d->cf20_pose.options) ? "on" : "off");
 		}
 		d->perf_first_ns = pose_ns;
 		d->perf_samples = 0;
@@ -405,7 +407,8 @@ update_report_with_poses(struct cv10_controller *d,
 		bool valid = !d->buttons_only && values[4] != 0 && report_is_fresh(pose_ns);
 		if (valid && !phone && !d->kit) {
 			const unsigned options =
-			    (unsigned)values[23] & (CV10_CF20_INTERPOLATE | CV10_CF20_KALMAN | CV10_CF20_PREDICT);
+			    (unsigned)values[23] &
+			    (CV10_CF20_INTERPOLATE | CV10_CF20_KALMAN | CV10_CF20_PREDICT | CV10_CF20_BUFFER);
 			// Older poses belong to the previous coordinate system when a recenter is observed.
 			if (!reset_pose) {
 				for (size_t i = 0; i < batch_count; ++i) {
@@ -667,7 +670,8 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 			latest += delay_ns < CV10_CF20_CLOCK_ALLOWANCE_NS ? delay_ns : CV10_CF20_CLOCK_ALLOWANCE_NS;
 		}
 	}
-	const int64_t query = at_ns > latest ? latest : at_ns;
+	const int64_t query =
+	    cf20 ? cv10_cf20_pose_query_time(d->cf20_pose.options, at_ns, latest) : (at_ns > latest ? latest : at_ns);
 	if (d->timing) {
 		d->perf_queries++;
 		if (predict && at_ns > query) {

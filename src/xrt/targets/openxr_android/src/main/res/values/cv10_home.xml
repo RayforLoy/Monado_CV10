@@ -38,6 +38,8 @@
     <string name="cv10_pose_settings">CF20 pose processing</string>
     <string name="cv10_pose_back">Back to controllers &amp; input</string>
     <string name="cv10_pose_interpolation">300 Hz pose interpolation</string>
+    <string name="cv10_pose_buffer">One-frame pose buffer</string>
+    <string name="cv10_pose_buffer_summary">Buffering takes effect when interpolation is on and prediction is off.</string>
     <string name="cv10_pose_kalman">Kalman filtering</string>
     <string name="cv10_pose_prediction">Pose prediction</string>
     <string name="desk_extensions">Extensions</string>

@@ -12,6 +12,8 @@
 #define CV10_CF20_POSE_RESET_GAP_NS (50 * U_TIME_1MS_IN_NS)
 #define CV10_CF20_VELOCITY_WINDOW_NS (20 * U_TIME_1MS_IN_NS)
 #define CV10_CF20_VELOCITY_SAMPLES 8
+// Fold7 Hello XR: median report age at display time (29.921 ms) plus one 90 Hz frame.
+#define CV10_CF20_BUFFERED_POSE_AGE_NS INT64_C(41032000)
 
 // These bits are passed by Cv10ControllerReader through the JNI pose report.
 enum cv10_cf20_pose_options
@@ -19,7 +21,23 @@ enum cv10_cf20_pose_options
 	CV10_CF20_INTERPOLATE = 1 << 0,
 	CV10_CF20_KALMAN = 1 << 1,
 	CV10_CF20_PREDICT = 1 << 2,
+	CV10_CF20_BUFFER = 1 << 3,
 };
+
+static inline bool
+cv10_cf20_pose_buffer_active(unsigned options)
+{
+	const unsigned required = CV10_CF20_INTERPOLATE | CV10_CF20_BUFFER;
+	return (options & (required | CV10_CF20_PREDICT)) == required;
+}
+
+static inline int64_t
+cv10_cf20_pose_query_time(unsigned options, int64_t display_ns, int64_t latest_ns)
+{
+	const int64_t target_ns =
+	    cv10_cf20_pose_buffer_active(options) ? display_ns - CV10_CF20_BUFFERED_POSE_AGE_NS : display_ns;
+	return target_ns > latest_ns ? latest_ns : target_ns;
+}
 
 struct cv10_cf20_velocity_sample
 {

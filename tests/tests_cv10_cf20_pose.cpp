@@ -122,3 +122,40 @@ TEST_CASE("CF20 interpolation, filtering and prediction can be switched independ
 	CHECK(filter.measured.angular_velocity.y == 0);
 	m_relation_history_destroy(&history);
 }
+
+TEST_CASE("CF20 buffering advances interpolated poses across a repeated BLE report", "[cv10]")
+{
+	const unsigned options = CV10_CF20_INTERPOLATE | CV10_CF20_BUFFER;
+	const int64_t first_ns = U_TIME_1S_IN_NS;
+	const int64_t latest_ns = first_ns + 30 * U_TIME_1MS_IN_NS;
+	const int64_t first_display_ns = first_ns + 45 * U_TIME_1MS_IN_NS;
+	const int64_t second_display_ns = first_display_ns + U_TIME_1S_IN_NS / 90;
+	m_relation_history *history = nullptr;
+	m_relation_history_create(&history);
+	cv10_cf20_pose_filter filter{};
+	for (int i = 0; i <= 3; i++) {
+		const auto sample = sample_yaw(0.2f * i);
+		cv10_cf20_pose_filter_push(&filter, history, &sample, first_ns + i * 10 * U_TIME_1MS_IN_NS, options);
+	}
+
+	CHECK(cv10_cf20_pose_query_time(CV10_CF20_INTERPOLATE, first_display_ns, latest_ns) == latest_ns);
+	CHECK(cv10_cf20_pose_query_time(CV10_CF20_INTERPOLATE, second_display_ns, latest_ns) == latest_ns);
+	const auto first_query = cv10_cf20_pose_query_time(options, first_display_ns, latest_ns);
+	const auto second_query = cv10_cf20_pose_query_time(options, second_display_ns, latest_ns);
+	CHECK(first_query == first_display_ns - 41032000);
+	CHECK(second_query - first_query == second_display_ns - first_display_ns);
+	xrt_space_relation first{};
+	xrt_space_relation second{};
+	REQUIRE(cv10_cf20_pose_filter_get(&filter, history, first_query, &first));
+	REQUIRE(cv10_cf20_pose_filter_get(&filter, history, second_query, &second));
+	CHECK(second.pose.orientation.y > first.pose.orientation.y);
+	CHECK(second.pose.orientation.y < filter.measured.pose.orientation.y);
+	CHECK(cv10_cf20_pose_query_time(options, latest_ns + 60 * U_TIME_1MS_IN_NS, latest_ns) == latest_ns);
+	CHECK(cv10_cf20_pose_query_time(options | CV10_CF20_PREDICT, first_display_ns, latest_ns) == latest_ns);
+	CHECK(cv10_cf20_pose_query_time(CV10_CF20_BUFFER, first_display_ns, latest_ns) == latest_ns);
+
+	const auto next = sample_yaw(0.8f);
+	cv10_cf20_pose_filter_push(&filter, history, &next, latest_ns + 10 * U_TIME_1MS_IN_NS, CV10_CF20_INTERPOLATE);
+	CHECK(m_relation_history_get_size(history) > 10);
+	m_relation_history_destroy(&history);
+}

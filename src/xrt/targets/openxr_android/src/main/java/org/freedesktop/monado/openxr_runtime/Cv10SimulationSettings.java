@@ -8,6 +8,7 @@ final class Cv10SimulationSettings {
     static final int ARM_MODEL = 0, FIXED = 1, ONE_SHOT = 2;
     static final int POSITION_IDLE = 0, POSITION_RECORDING = 1, POSITION_SAVED = 2, POSITION_FAILED = 3;
     static final String POSE_INTERPOLATION = "pose_interpolation";
+    static final String POSE_BUFFER = "pose_buffer";
     static final String POSE_KALMAN = "pose_kalman";
     static final String POSE_PREDICTION = "pose_prediction";
     private static final float DEFAULT_HEIGHT = 1.50f;
@@ -28,11 +29,16 @@ final class Cv10SimulationSettings {
         return context.getSharedPreferences("cv10_simulation", Context.MODE_PRIVATE);
     }
 
+    static boolean poseOptionEnabled(SharedPreferences prefs, String key) {
+        return prefs.getBoolean(key, POSE_INTERPOLATION.equals(key) || POSE_BUFFER.equals(key));
+    }
+
     static int poseOptions(SharedPreferences prefs) {
         // Matches cv10_cf20_pose_options in the native driver.
-        int options = prefs.getBoolean(POSE_INTERPOLATION, false) ? 1 : 0;
-        if (prefs.getBoolean(POSE_KALMAN, false)) options |= 2;
-        if (prefs.getBoolean(POSE_PREDICTION, false)) options |= 4;
+        int options = poseOptionEnabled(prefs, POSE_INTERPOLATION) ? 1 : 0;
+        if (poseOptionEnabled(prefs, POSE_KALMAN)) options |= 2;
+        if (poseOptionEnabled(prefs, POSE_PREDICTION)) options |= 4;
+        if (poseOptionEnabled(prefs, POSE_BUFFER)) options |= 8;
         return options;
     }
 

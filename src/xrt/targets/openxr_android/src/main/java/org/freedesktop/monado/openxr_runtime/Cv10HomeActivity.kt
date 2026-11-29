@@ -387,18 +387,20 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 val prefs = Cv10SimulationSettings.preferences(this)
                 listOf(
                     S.cv10_pose_interpolation to Cv10SimulationSettings.POSE_INTERPOLATION,
+                    S.cv10_pose_buffer to Cv10SimulationSettings.POSE_BUFFER,
                     S.cv10_pose_kalman to Cv10SimulationSettings.POSE_KALMAN,
                     S.cv10_pose_prediction to Cv10SimulationSettings.POSE_PREDICTION
                 ).forEach { (label, key) ->
                     page.addView(MaterialSwitch(this).apply {
                         setText(label)
                         minHeight = dp(56)
-                        isChecked = prefs.getBoolean(key, false)
+                        isChecked = Cv10SimulationSettings.poseOptionEnabled(prefs, key)
                         setOnCheckedChangeListener { _, checked ->
                             prefs.edit().putBoolean(key, checked).apply()
                         }
                     })
                 }
+                line(getString(S.cv10_pose_buffer_summary), page)
             }
             S.desk_extensions -> {
                 if (packageManager.getActivityInfo(ComponentName(this,Cv10PocketXrPreviewActivity::class.java),android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS).enabled) {
