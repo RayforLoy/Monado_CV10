@@ -20,6 +20,11 @@
 #include "cv10_imported_model.h"
 #endif
 
+#ifdef CV10_KIT_MODELS_EMBEDDED
+#include "cv10_kit_left_model.h"
+#include "cv10_kit_right_model.h"
+#endif
+
 struct oxr_render_model
 {
 	struct oxr_handle_base handle;
@@ -34,6 +39,44 @@ struct oxr_render_asset
 	const uint8_t *data;
 	uint32_t size;
 };
+
+struct model_asset
+{
+	const XrUuidEXT *uuid;
+	const uint8_t *data;
+	uint32_t size;
+};
+
+static struct model_asset
+get_model_asset(enum oxr_cv10_model_kind kind)
+{
+	switch (kind) {
+	case OXR_MODEL_CF20:
+		return (struct model_asset){&cf20_uuid, cf20_glb, CF20_MODEL_LENGTH};
+	case OXR_MODEL_PHONE:
+		return (struct model_asset){&phone_uuid, phone_glb, sizeof(phone_glb)};
+#ifdef CV10_KIT_MODELS_EMBEDDED
+	case OXR_MODEL_CV10_KIT_LEFT:
+		return (struct model_asset){&kit_left_uuid, kit_left_glb, sizeof(kit_left_glb)};
+	case OXR_MODEL_CV10_KIT_RIGHT:
+		return (struct model_asset){&kit_right_uuid, kit_right_glb, sizeof(kit_right_glb)};
+#endif
+	default:
+		return (struct model_asset){0};
+	}
+}
+
+enum xrt_input_name
+oxr_render_model_pose_input(enum oxr_cv10_model_kind kind)
+{
+	static const enum xrt_input_name inputs[OXR_MODEL_COUNT] = {
+	    [OXR_MODEL_CF20] = XRT_INPUT_CV10_CF20_MODEL_POSE,
+	    [OXR_MODEL_PHONE] = XRT_INPUT_CV10_PHONE_MODEL_POSE,
+	    [OXR_MODEL_CV10_KIT_LEFT] = XRT_INPUT_CV10_KIT_LEFT_MODEL_POSE,
+	    [OXR_MODEL_CV10_KIT_RIGHT] = XRT_INPUT_CV10_KIT_RIGHT_MODEL_POSE,
+	};
+	return inputs[kind];
+}
 
 #define OXR_XR_DEBUG_RENDER_MODEL (*(const uint64_t *)"oxrrmdl\0")
 #define OXR_XR_DEBUG_RENDER_ASSET (*(const uint64_t *)"oxrrast\0")
@@ -81,10 +124,6 @@ struct observed_model
 static void
 observe_hand(const struct oxr_action_cache *cache, XrPath path, bool active, struct observed_model *observed)
 {
-	static const enum xrt_input_name inputs[OXR_MODEL_COUNT] = {
-	    [OXR_MODEL_CF20] = XRT_INPUT_CV10_CF20_MODEL_POSE,
-	    [OXR_MODEL_PHONE] = XRT_INPUT_CV10_PHONE_MODEL_POSE,
-	};
 	for (size_t i = 0; i < cache->input_count; ++i) {
 		const struct oxr_action_input *binding = &cache->inputs[i];
 		const struct xrt_io_cache_device *dev = oxr_io_cache_find_device(binding->io_cache, binding->device_id);
@@ -92,7 +131,8 @@ observe_hand(const struct oxr_action_cache *cache, XrPath path, bool active, str
 			continue;
 		}
 		for (size_t k = 0; k < OXR_MODEL_COUNT; ++k) {
-			const struct xrt_input *input = oxr_io_cache_find_input(binding->io_cache, dev, inputs[k]);
+			const struct xrt_input *input =
+			    oxr_io_cache_find_input(binding->io_cache, dev, oxr_render_model_pose_input(k));
 			if (input != NULL && input->active) {
 				observed[k].device = binding->device_id;
 				observed[k].path = path;
@@ -123,12 +163,10 @@ oxr_render_model_sync(struct oxr_logger *log, struct oxr_session *sess)
 			             observed);
 		}
 	}
-#ifndef CV10_MODEL_EMBEDDED
-	if (observed[OXR_MODEL_CF20].device.val != XRT_DEVICE_ID_INVALID.val && cf20_glb == NULL) {
-		observed[OXR_MODEL_CF20] = (struct observed_model){0};
-	}
-#endif
 	for (size_t k = 0; k < OXR_MODEL_COUNT; ++k) {
+		if (observed[k].device.val != XRT_DEVICE_ID_INVALID.val && get_model_asset(k).data == NULL) {
+			observed[k] = (struct observed_model){0};
+		}
 		struct oxr_cv10_model_source *slot = &sess->render_models[k];
 		const struct observed_model *source = &observed[k];
 		if (source->device.val != slot->device.val || source->path != slot->user_path) {
@@ -241,7 +279,7 @@ oxr_xrGetRenderModelPropertiesEXT(XrRenderModelEXT renderModel,
 	OXR_VERIFY_ARG_TYPE_CAN_BE_NULL(&log, info, XR_TYPE_RENDER_MODEL_PROPERTIES_GET_INFO_EXT);
 	OXR_VERIFY_ARG_TYPE_AND_NOT_NULL(&log, properties, XR_TYPE_RENDER_MODEL_PROPERTIES_EXT);
 	enum oxr_cv10_model_kind kind = model->lifetime->kind;
-	properties->cacheId = kind == OXR_MODEL_PHONE ? phone_uuid : cf20_uuid;
+	properties->cacheId = *get_model_asset(kind).uuid;
 	properties->animatableNodeCount = 0;
 	os_mutex_lock(&model->sess->action_context.sync_actions_mutex);
 	model->sess->render_models[kind].issued_uuid = true;
@@ -285,25 +323,25 @@ oxr_xrCreateRenderModelAssetEXT(XrSession session,
 	OXR_VERIFY_ARG_TYPE_AND_NOT_NULL(&log, info, XR_TYPE_RENDER_MODEL_ASSET_CREATE_INFO_EXT);
 	OXR_VERIFY_ARG_NOT_NULL(&log, asset);
 	os_mutex_lock(&sess->action_context.sync_actions_mutex);
-	const uint8_t *data = NULL;
-	uint32_t size = 0;
-	if (sess->render_models[OXR_MODEL_PHONE].issued_uuid && memcmp(&phone_uuid, &info->cacheId, sizeof(phone_uuid)) == 0) {
-		data = phone_glb;
-		size = sizeof(phone_glb);
-	} else if (sess->render_models[OXR_MODEL_CF20].issued_uuid && memcmp(&cf20_uuid, &info->cacheId, sizeof(cf20_uuid)) == 0) {
-		data = cf20_glb;
-		size = CF20_MODEL_LENGTH;
+	struct model_asset selected = {0};
+	for (size_t k = 0; k < OXR_MODEL_COUNT; ++k) {
+		const struct model_asset candidate = get_model_asset(k);
+		if (sess->render_models[k].issued_uuid && candidate.data != NULL &&
+		    memcmp(candidate.uuid, &info->cacheId, sizeof(info->cacheId)) == 0) {
+			selected = candidate;
+			break;
+		}
 	}
 	os_mutex_unlock(&sess->action_context.sync_actions_mutex);
-	if (data == NULL) {
+	if (selected.data == NULL) {
 		return oxr_error(&log, XR_ERROR_RENDER_MODEL_ASSET_UNAVAILABLE_EXT,
 		                 "Unknown cache ID for this session");
 	}
 	struct oxr_render_asset *obj;
 	OXR_ALLOCATE_HANDLE_OR_RETURN(&log, obj, OXR_XR_DEBUG_RENDER_ASSET, destroy_handle, &sess->handle);
 	obj->sess = sess;
-	obj->data = data;
-	obj->size = size;
+	obj->data = selected.data;
+	obj->size = selected.size;
 	*asset = XRT_CAST_PTR_TO_OXR_HANDLE(XrRenderModelAssetEXT, obj);
 	return oxr_session_success_result(sess);
 }

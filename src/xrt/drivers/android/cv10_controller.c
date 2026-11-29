@@ -631,10 +631,8 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_GRIP].timestamp = d->pose_ns;
 	xdev->inputs[CV10_AIM].active = tracked;
 	xdev->inputs[CV10_AIM].timestamp = d->pose_ns;
-	if (!d->kit) {
-		xdev->inputs[CV10_MODEL].active = d->phone ? tracked : fresh;
-		xdev->inputs[CV10_MODEL].timestamp = d->pose_ns;
-	}
+	xdev->inputs[CV10_MODEL].active = (d->kit || d->phone) ? tracked : fresh;
+	xdev->inputs[CV10_MODEL].timestamp = d->pose_ns;
 	if (!d->kit) {
 		const unsigned end = xdev->input_count;
 		for (unsigned i = CV10_PAD_CLICK; i < end; ++i) {
@@ -726,8 +724,7 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 	struct cv10_controller *d = (struct cv10_controller *)xdev;
 	*out = (struct xrt_space_relation)XRT_SPACE_RELATION_ZERO;
 	out->pose.orientation.w = 1;
-	const bool model = !d->kit && name == (d->phone ? XRT_INPUT_CV10_PHONE_MODEL_POSE
-	                                                : XRT_INPUT_CV10_CF20_MODEL_POSE);
+	const bool model = name == xdev->inputs[CV10_MODEL].name;
 	const bool alvr_grip = d->phone && name == XRT_INPUT_CV10_PHONE_ALVR_GRIP_POSE;
 	if (!model && !alvr_grip && name != XRT_INPUT_SIMPLE_GRIP_POSE && name != XRT_INPUT_SIMPLE_AIM_POSE) {
 		return XRT_ERROR_INPUT_UNSUPPORTED;
@@ -786,7 +783,7 @@ static struct xrt_device *
 controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, bool right, bool phone, bool buttons_only)
 {
 	const bool cf20 = head != NULL && !phone;
-	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_MODEL;
+	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_MODEL + 1;
 	struct cv10_controller *d =
 	    U_DEVICE_ALLOCATE(struct cv10_controller, origin ? 0 : U_DEVICE_ALLOC_TRACKING_NONE, input_count, 0);
 	if (d == NULL) {
@@ -817,6 +814,10 @@ controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, b
 	xdev->inputs[CV10_MENU].name = XRT_INPUT_SIMPLE_MENU_CLICK;
 	xdev->inputs[CV10_GRIP].name = XRT_INPUT_SIMPLE_GRIP_POSE;
 	xdev->inputs[CV10_AIM].name = XRT_INPUT_SIMPLE_AIM_POSE;
+	if (d->kit) {
+		xdev->inputs[CV10_MODEL].name =
+		    right ? XRT_INPUT_CV10_KIT_RIGHT_MODEL_POSE : XRT_INPUT_CV10_KIT_LEFT_MODEL_POSE;
+	}
 	if (phone) {
 		xdev->inputs[CV10_MODEL].name = XRT_INPUT_CV10_PHONE_MODEL_POSE;
 		xdev->inputs[CV10_PAD_CLICK].name = XRT_INPUT_DAYDREAM_TOUCHPAD_CLICK;

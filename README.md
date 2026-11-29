@@ -225,15 +225,17 @@ Windows 使用 JDK 17、Python 3、Android SDK Platform 35、Build Tools 34.0.0�
 
 手机触控板支持 OpenXR 核心 Google Daydream 交互配置 `/interaction_profiles/google/daydream_controller`。在手机所在手的 `/input/trackpad` 上读取 XY（右、上为正），`/touch` 表示接触，`/click` 表示轻点确认。`/input/select/click` 也接收轻点确认。只提供 Khronos simple 配置的应用继续使用原有 select、menu、grip 和 aim。手机和 CF20 各自报告实际输入，手机不提供 CF20 电量。
 
-### 第三方应用读取 CF20 和手机手柄模型
+### 第三方应用读取手柄模型
 
 公开 APK 支持在 Monado CV10 首页的「更多选项 → 导入已校准的 CF20 手柄模型」选择本地 GLB。运行时校验文件摘要，保存到应用私有目录。重新打开 OpenXR 应用后，使用真实 CF20 的那只手可以提供模型。未导入时，CF20 的按键、瞄准和握持位姿仍可用。手机触控板启用并产生姿态后，运行时可独立提供随包分发的手机模型。提取步骤和已校准文件的摘要见[模型说明](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-company-handoff/controller/cf20-openxr-model.md)。
 
-自行构建也可指定 `-Pcv10ControllerModel=D:/path/to/cf20.glb` 嵌入本地模型。坐标约定为握持原点、按键朝上、前端朝 OpenXR 局部 −Z。公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格局部 +Z 指向屏幕正面，+Y 指向手机顶边。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算，手机模型和射线共用同一个手位。rc.8 起，手机射线沿机身长轴指向顶边。手机和 CF20 的 GLB 使用各自的缓存 UUID。
+自行构建可指定 `-Pcv10ControllerModel=D:/path/to/cf20.glb` 嵌入本地 CF20 模型。CF20 模型以握持点为原点，按键朝上，前端朝 OpenXR 局部 −Z。指定 `-Pcv10KitControllerModelDir=D:/path/to/kit-models` 可嵌入套件的两个握持坐标 GLB，目录中应有 `cv10_kit_left.glb` 和 `cv10_kit_right.glb`。启用双手定位后，两只 6DoF 手柄按各自的跟踪位姿提供模型。
 
-应用同时启用 `XR_EXT_render_model` 与 `XR_EXT_interaction_render_model`，为左手和右手分别绑定动作，并调用 `xrSyncActions`。收到 `XrEventDataInteractionRenderModelsChangedEXT` 后重新枚举模型。用 `xrGetRenderModelPropertiesEXT` 取得当前会话的缓存 ID，再通过 `xrCreateRenderModelAssetEXT` 和 `xrGetRenderModelAssetDataEXT` 两次调用取得 GLB。两种模型都是静态网格，动画节点数为 0。请对每个模型调用 `xrGetRenderModelPoseTopLevelUserPathEXT` 识别左右手，并为它单独创建模型空间。角色交换或设备断开后，重新枚举的 ID 反映当前来源，旧模型空间不再定位。
+公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格局部 +Z 指向屏幕正面，+Y 指向手机顶边。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算。
 
-模型位置由 `xrCreateRenderModelSpaceEXT` 创建的空间给出。当预测显示时刻同时具备位置和方向的 `TRACKED` 标志时绘制。通过 `xrGetRenderModelPoseTopLevelUserPathEXT` 确定模型当前位于哪只手。使用该手 `/input/aim/pose` 的局部 −Z 发射射线。驱动已计入射线原点相对握持处向前 69 mm、向上 20 mm 的位移。模型只对应物理 CF20，手机虚拟手柄和 6DoF 套件均使用自己的姿态来源。
+应用同时启用 `XR_EXT_render_model` 与 `XR_EXT_interaction_render_model`，为左手和右手分别绑定动作，并调用 `xrSyncActions`。收到 `XrEventDataInteractionRenderModelsChangedEXT` 后重新枚举模型。用 `xrGetRenderModelPropertiesEXT` 取得当前会话的缓存 ID，再通过 `xrCreateRenderModelAssetEXT` 和 `xrGetRenderModelAssetDataEXT` 两次调用取得 GLB。各 GLB 有独立的缓存 UUID，模型使用静态网格，动画节点数为 0。请对每个模型调用 `xrGetRenderModelPoseTopLevelUserPathEXT` 识别左右手，并为它单独创建模型空间。角色交换或设备断开后，重新枚举的 ID 反映当前来源，旧模型空间不再定位。
+
+模型位置由 `xrCreateRenderModelSpaceEXT` 创建的空间给出。当预测显示时刻同时具备位置和方向的 `TRACKED` 标志时绘制。用该手 `/input/aim/pose` 的位置和局部 −Z 绘制射线。CF20 的射线起点相对握持处向前 69 mm、向上 20 mm。手机从模型屏幕顶边中央发出射线。在 **设置 → 手柄与输入 → 手柄激光角度** 可分别调整 CF20 和手机的俯仰。
 
 ## DisplayPort 通道诊断
 

@@ -210,7 +210,9 @@ android {
                     "-DANDROID_STL=${project.stl}",
                     "-DANDROID_ARM_NEON=TRUE",
                     "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
-                        rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : '')
+                        rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
+                    "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (project.findProperty('cv10KitControllerModelDir') ?
+                        rootProject.file(project.property('cv10KitControllerModelDir')).absolutePath.replace('\\', '/') : '')
 
             }
             if (project.pythonBinary != null) {
