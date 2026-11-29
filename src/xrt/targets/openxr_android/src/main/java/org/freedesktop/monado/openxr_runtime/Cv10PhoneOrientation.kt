@@ -19,7 +19,7 @@ internal data class Cv10PhoneRotation(val x: Float, val y: Float, val z: Float, 
 }
 
 /** Resolves phone motion to rightward yaw and upward pitch relative to the last center. */
-internal class Cv10PhoneOrientation {
+internal class Cv10PhoneOrientation(private val usePhysicalTopForHeading: Boolean = false) {
     private val matrix = FloatArray(9)
     private val sensorQuaternion = FloatArray(4)
     private var centerAzimuth = 0f
@@ -36,7 +36,7 @@ internal class Cv10PhoneOrientation {
         private set
     var pitch = 0f
         private set
-    val aimsFromTopEdge: Boolean
+    val armUsesTopEdge: Boolean
         get() = axis != 2
 
     fun reset() {
@@ -78,7 +78,13 @@ internal class Cv10PhoneOrientation {
             sign = -1f
         }
         for (i in forward.indices) forward[i] = sign * matrix[3 * i + axis]
-        centerAzimuth = atan2(-forward[0], forward[1])
+        // The device's +Y is the physical top in natural orientation, even if the pad UI is rotated.
+        // Near vertical its azimuth is unstable, so use the more horizontal reference selected above.
+        centerAzimuth = if (usePhysicalTopForHeading && hypot(matrix[1], matrix[4]) >= MIN_TOP_HEADING_PROJECTION) {
+            atan2(-matrix[1], matrix[4])
+        } else {
+            atan2(-forward[0], forward[1])
+        }
         val horizontalLength = hypot(forward[0], forward[1])
         right[0] = forward[1] / horizontalLength
         right[1] = -forward[0] / horizontalLength
@@ -89,17 +95,24 @@ internal class Cv10PhoneOrientation {
         pitch = 0f
     }
 
-    /** World ENU -> XR (east/up/south); keep the physical screen normal +Z and portrait top +Y. */
-    fun grip(heading: Float): Cv10PhoneRotation {
+    /** World ENU -> XR (east/up/south), with a yaw-only calibration. */
+    fun deviceRotation(heading: Float): Cv10PhoneRotation {
         val halfYaw = (heading - centerAzimuth) * 0.5f
         val worldYaw = Cv10PhoneRotation(0f, sin(halfYaw), 0f, cos(halfYaw))
         val sensor = Cv10PhoneRotation(sensorQuaternion[1], sensorQuaternion[2], sensorQuaternion[3], sensorQuaternion[0])
-        return worldYaw * enuToXr * sensor * displayAxes[rotation]
+        return worldYaw * enuToXr * sensor
     }
+
+    fun grip(device: Cv10PhoneRotation) = device * displayAxes[rotation]
+
+    // OpenXR forward (-Z) points along the physical phone's longitudinal axis toward its top (+Y).
+    fun aim(device: Cv10PhoneRotation) = device * forwardToTop
 
     private companion object {
         const val S = 0.70710678f
+        const val MIN_TOP_HEADING_PROJECTION = 0.1f
         val enuToXr = Cv10PhoneRotation(-S, 0f, 0f, S)
+        val forwardToTop = Cv10PhoneRotation(S, 0f, 0f, S)
         // Surface.ROTATION_0, 90, 180 and 270: portrait axes expressed in the device's natural axes.
         val displayAxes = arrayOf(Cv10PhoneRotation(0f, 0f, 0f, 1f), Cv10PhoneRotation(0f, 0f, S, S),
             Cv10PhoneRotation(0f, 0f, 1f, 0f), Cv10PhoneRotation(0f, 0f, -S, S))

@@ -16,9 +16,6 @@ import android.view.Surface
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.asin
-import kotlin.math.cos
-import kotlin.math.sin
 import org.freedesktop.monado.auxiliary.Cv10ControllerActions as Action
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles
 import org.freedesktop.monado.auxiliary.Cv10PhonePadHost
@@ -36,11 +33,10 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
     private var firstSensorNs = 0L
     private var sensorSamples = 0
     private var worstDeliveryNs = 0L
-    private val orientation = Cv10PhoneOrientation()
+    private val orientation = Cv10PhoneOrientation(usePhysicalTopForHeading = true)
     private var owner: Any? = null
     private var rotation = 0
     private var heading = 0f
-    private var centerPitch = 0f
     private var centerEpoch = 0
     @Volatile private var pose: Pose? = null
     private var uiHeld = 0
@@ -76,7 +72,6 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         worstDeliveryNs = 0L
         rotation = portraitRotation
         heading = 0f
-        centerPitch = 0f
         resetButtons()
         right = Cv10ControllerRoles.phoneIsRight(context)
         nextLayoutCheck = 0
@@ -198,9 +193,8 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         centerEpoch = (centerEpoch + 1) and 0xffff
         orientation.center()
         val head = Cv10SimulationSettings.head
-        if (head != null && System.nanoTime() - head.ns in 0..500_000_000L) {
-            if (head.hasHeading()) heading = head.yaw()
-            centerPitch = asin((2f * (head.w * head.x - head.y * head.z)).coerceIn(-1f, 1f))
+        if (head != null && System.nanoTime() - head.ns in 0..500_000_000L && head.hasHeading()) {
+            heading = head.yaw()
         }
         if (orientation.hasSample) publish()
     }
@@ -230,15 +224,13 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
     }
 
     private fun publish(sampleTime: Long = System.nanoTime()) {
-        val yaw = (heading - orientation.yaw) * 0.5f
-        val pitch = (centerPitch + orientation.pitch) * 0.5f
-        val cy = cos(yaw); val sy = sin(yaw); val cp = cos(pitch); val sp = sin(pitch)
-        pose = Pose(sampleTime, cy * sp, sy * cp, -sy * sp, cy * cp, centerEpoch, orientation.grip(heading),
-                    orientation.aimsFromTopEdge)
+        val device = orientation.deviceRotation(heading)
+        pose = Pose(sampleTime, orientation.aim(device), orientation.grip(device), centerEpoch,
+                    orientation.armUsesTopEdge)
     }
 
-    private data class Pose(val time: Long, val x: Float, val y: Float, val z: Float, val w: Float, val centerEpoch: Int,
-                            val grip: Cv10PhoneRotation, val aimsFromTopEdge: Boolean)
+    private data class Pose(val time: Long, val aim: Cv10PhoneRotation, val grip: Cv10PhoneRotation,
+                            val centerEpoch: Int, val armUsesTopEdge: Boolean)
 
     @Synchronized private fun readReport(values: FloatArray): Long {
         val pose = pose ?: return 0
@@ -247,14 +239,14 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         refreshHand(now)
         val buttons = buttonsAt(now)
         val primary = Action.forHand(buttons, right, true) and Action.BUTTON_MASK
-        values[0] = pose.x; values[1] = pose.y; values[2] = pose.z; values[3] = pose.w
+        values[0] = pose.aim.x; values[1] = pose.aim.y; values[2] = pose.aim.z; values[3] = pose.aim.w
         values[4] = 1f
         values[5] = if (primary and Action.TRIGGER != 0) 1f else 0f
         values[6] = if (primary and (Action.MENU or Action.B or Action.HOME) != 0) 1f else 0f
         values[7] = 1f
         if (values.size > 14) {
             values[8] = pose.grip.x; values[9] = pose.grip.y; values[10] = pose.grip.z; values[11] = pose.grip.w
-            values[12] = if (pose.aimsFromTopEdge) 1f else 0f
+            values[12] = if (pose.armUsesTopEdge) 1f else 0f
             values[14] = pose.centerEpoch.toFloat()
         }
         if (values.size >= 18) {
