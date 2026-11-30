@@ -2,6 +2,11 @@
 <!-- SPDX-License-Identifier: BSL-1.0 -->
 <resources>
     <string name="cv10_phone_show">Show phone controller in OpenXR apps</string>
+    <string name="cv10_phone_right">Right hand</string>
+    <string name="cv10_phone_left">Left hand</string>
+    <string name="cv10_phone_preview">Current: %1$s</string>
+    <string name="cv10_save">Save</string>
+    <string name="cv10_phone_saved">Saved</string>
     <string name="cv10_role_auto">Two hands · CF20 right, phone left</string>
     <string name="cv10_role_phone">Phone only · right hand</string>
     <string name="cv10_role_swap">Swap hands · CF20 left, phone right</string>

@@ -136,19 +136,25 @@ internal fun Activity.showPhoneRoles() {
         }
         panel.addView(enabled)
         val roles = RadioGroup(this)
-        val choices = listOf(R.string.cv10_role_auto,R.string.cv10_role_phone,R.string.cv10_role_swap)
-        val selected = Cv10ControllerRoles.storedMode(this)
-        choices.forEachIndexed { index, label ->
-            val button = RadioButton(this).apply { id = View.generateViewId(); setText(label) }
-            roles.addView(button)
-            if (index == selected) roles.check(button.id)
-        }
+        val right = RadioButton(this).apply { id = View.generateViewId(); setText(R.string.cv10_phone_right) }
+        val left = RadioButton(this).apply { id = View.generateViewId(); setText(R.string.cv10_phone_left) }
+        roles.addView(right)
+        roles.addView(left)
+        roles.check(if (Cv10ControllerRoles.storedPhoneIsRight(this)) right.id else left.id)
         panel.addView(roles)
+        val preview = TextView(this)
+        panel.addView(preview)
+        fun updatePreview() {
+            val hand = if (roles.checkedRadioButtonId == right.id) R.string.cv10_phone_right else R.string.cv10_phone_left
+            preview.text = getString(R.string.cv10_phone_preview, getString(hand))
+        }
+        roles.setOnCheckedChangeListener { _, _ -> updatePreview() }
+        updatePreview()
         AlertDialog.Builder(this).setTitle(R.string.cv10_phone_start).setView(panel)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val index = roles.indexOfChild(roles.findViewById(roles.checkedRadioButtonId))
-                Cv10ControllerRoles.save(this, enabled.isChecked, index)
+            .setPositiveButton(R.string.cv10_save) { _, _ ->
+                Cv10ControllerRoles.saveHand(this, enabled.isChecked, roles.checkedRadioButtonId == right.id)
+                Toast.makeText(this, R.string.cv10_phone_saved, Toast.LENGTH_SHORT).show()
                 if (enabled.isChecked && !android.provider.Settings.canDrawOverlays(this)) openOverlaySettings()
             }.show()
     }
