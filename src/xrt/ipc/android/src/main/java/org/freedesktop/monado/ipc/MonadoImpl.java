@@ -45,6 +45,7 @@ import org.freedesktop.monado.auxiliary.MonadoView;
 public class MonadoImpl extends IMonado.Stub {
 
     private static final String TAG = "MonadoImpl";
+    private static final int PRIMARY_SESSION_BUSY = -1;
 
     static {
         // Load the shared library with the native parts of this class
@@ -142,18 +143,21 @@ public class MonadoImpl extends IMonado.Stub {
     }
 
     private static native boolean nativePrimarySession(int pid);
+    private static native int nativeTryPrimarySessionPid();
 
     private void pollAudioClients() {
         audioClients.values().removeIf(client -> client.lifetime() != null && !client.lifetime().isBinderAlive());
-        int next = -1;
-        for (Map.Entry<Integer, AudioClient> entry : audioClients.entrySet()) {
-            if (nativePrimarySession(entry.getKey())) {
-                next = entry.getValue().uid();
-                break;
-            }
+        if (audioClients.isEmpty()) {
+            updateAudioClient(-1);
+            return;
         }
-        updateAudioClient(next);
-        if (!audioClients.isEmpty()) main.postDelayed(audioPoll, 200);
+        // The compositor can need this looper to create its external presentation while IPC is busy.
+        int pid = nativeTryPrimarySessionPid();
+        if (pid != PRIMARY_SESSION_BUSY) {
+            AudioClient primary = audioClients.get(pid);
+            updateAudioClient(primary == null ? -1 : primary.uid());
+        }
+        main.postDelayed(audioPoll, 200);
     }
 
     private void updateAudioClient(int uid) {

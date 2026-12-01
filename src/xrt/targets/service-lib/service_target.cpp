@@ -102,16 +102,31 @@ public:
 	bool primarySession(int pid)
 	{
 		std::lock_guard lock(server_mutex);
-		if (!server || !startup_complete) return false;
-		os_mutex_lock(&server->global_state.lock);
-		int index = server->global_state.active_client_index;
-		bool match = false;
-		if (index >= 0 && index < IPC_MAX_CLIENTS) {
-			const volatile auto &state = server->threads[index].ics.client_state;
-			match = state.pid == pid && state.session_active && !state.session_overlay;
+		if (!server || !startup_complete || pid <= 0) {
+			return false;
 		}
+		os_mutex_lock(&server->global_state.lock);
+		const bool match = primaryClientPidLocked() == pid;
 		os_mutex_unlock(&server->global_state.lock);
 		return match;
+	}
+
+	// A positive PID is the primary session, 0 is none, and -1 tells the UI to try later.
+	int tryPrimarySessionPid()
+	{
+		std::unique_lock lock(server_mutex, std::try_to_lock);
+		if (!lock.owns_lock()) {
+			return -1;
+		}
+		if (!server || !startup_complete) {
+			return 0;
+		}
+		if (os_mutex_trylock(&server->global_state.lock) != 0) {
+			return -1;
+		}
+		const int pid = primaryClientPidLocked();
+		os_mutex_unlock(&server->global_state.lock);
+		return pid;
 	}
 
 	int32_t
@@ -138,6 +153,17 @@ public:
 
 private:
 	IpcServerHelper() {}
+
+	// Called with both server_mutex and the IPC global state lock held.
+	int primaryClientPidLocked() const
+	{
+		const int index = server->global_state.active_client_index;
+		if (index < 0 || index >= IPC_MAX_CLIENTS) {
+			return 0;
+		}
+		const volatile auto &state = server->threads[index].ics.client_state;
+		return state.session_active && !state.session_overlay ? state.pid : 0;
+	}
 
 	bool
 	waitForStartupComplete()
@@ -199,6 +225,12 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_org_freedesktop_monado_ipc_MonadoImpl_nativePrimarySession(JNIEnv *, jclass, jint pid)
 {
 	return IpcServerHelper::instance().primarySession(pid);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_freedesktop_monado_ipc_MonadoImpl_nativeTryPrimarySessionPid(JNIEnv *, jclass)
+{
+	return IpcServerHelper::instance().tryPrimarySessionPid();
 }
 
 extern "C" JNIEXPORT void JNICALL
