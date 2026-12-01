@@ -8,4 +8,5 @@ interface ICv10Refresh {
     boolean restoreRate(String recordedOriginal, String hz) = 6;
     boolean persistRate(String expectedOriginal, String hz) = 7;
     int enableSystemAccess() = 8;
+    boolean restartExternalDisplay(int displayId) = 9;
 }

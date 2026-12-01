@@ -12,6 +12,8 @@ rc.11 修复冷启动时音频会话查询占住 Android 主线程，导致合�
 
 首页「VR 音频输出」默认优先「CV10 USB 扬声器」，也可选「系统默认」，于下次进入 VR 时生效。「CV10 USB 扬声器」通过 Shizuku 选择眼镜的 USB 音频端点，进入 VR 后 USB 音频晚到或重连时也可接管，退出后恢复进入前的媒体路由偏好。该选项会影响同时播放的媒体。「系统默认」把媒体选路交给 Android。Fold7 在系统经 HDMI 输出时曾出现破音，同一段媒体改走 CV10 USB 后声音正常。
 
+黑屏时，若 CV10 仍被 Android 识别，可在「设备」首页点「重启 CV10 外显」。此操作通过无线调试启动的 Shizuku 请求外显短暂关闭，再交回 Android 的电源控制。Fold7 已确认外显电源状态从 `ON` 到 `OFF` 再到 `ON`，活动时序恢复为 `3200×1600 @ 90 Hz`。实际镜片画面和 DP 链路训练需要独立验证。
+
 点击「录制头显」并按 Android 提示授权，录制会保存眼镜双目画面和当前 OpenXR 应用允许捕获的播放音频。MP4 保存在 `Movies/Monado CV10`。[Android 播放捕获说明](https://developer.android.com/media/platform/av-capture)
 
 **v0.1.4-rc.9** 的 ARM64 预览包沿用 `org.cv10.monado.out_of_process.launcher_preview` 和既有签名。设备首页显示 CV10 协商输出，并集中提供头显录屏和系统服务。使用手机手柄时可长按菜单开始或停止录制，文件保存到相册的 `Movies/Monado CV10`。普通手机手柄申请 Android 竖屏，Xbox 界面申请横屏。CF20 和手机的激光俯仰角可在「设置 → 手柄与输入」分别调整。[rc.9 安装包、配套工具与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.9)

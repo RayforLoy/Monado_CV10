@@ -22,6 +22,43 @@ public final class Cv10RefreshUserService extends ICv10Refresh.Stub {
     private static final String ENABLED_SERVICES = "enabled_accessibility_services";
     private static final String VOLUME_SERVICE = "org.freedesktop.monado.openxr_runtime.Cv10PhoneVolumeKeyService";
     private static final String OVERLAY = "SYSTEM_ALERT_WINDOW";
+    private static final String RESTART_EXTERNAL_DISPLAY = """
+            id=$1
+            cv10_physical_id() {
+                toybox timeout 1 cmd display get-displays -t external | awk -v id="$id" '
+                    $1 == "Display" && $2 == "id" && $3 == id ":" && /type EXTERNAL,/ &&
+                        (/DisplayInfo[{]"HUAWEIAV03",/ || /deviceProductInfo DeviceProductInfo[{]name=HUAWEIAV03,/) {
+                        if (match($0, /uniqueId[ =]+"local:[0-9]+"/)) {
+                            physical = substr($0, RSTART, RLENGTH)
+                            sub(/.*local:/, "", physical)
+                            sub(/"$/, "", physical)
+                            print physical
+                        }
+                    }'
+            }
+            power_mode() {
+                dumpsys -t 1 SurfaceFlinger --displays | awk -v physical="$physical" '
+                    $1 == "Display" { active = (("id:" $2) == ("id:" physical)) }
+                    active && $1 ~ /^powerMode=/ { sub(/^powerMode=/, "", $1); print $1; exit }'
+            }
+            restore() {
+                [ "$(cv10_physical_id)" = "$physical" ] && toybox timeout 1 cmd display power-reset "$id"
+            }
+
+            physical=$(cv10_physical_id)
+            case "$physical" in ''|*[!0-9]*) exit 1;; esac
+            case "$(power_mode)" in ON|OFF) ;; *) exit 1;; esac
+            [ "$(cv10_physical_id)" = "$physical" ] || exit 1
+            trap restore EXIT
+            trap 'exit 1' HUP INT TERM
+            toybox timeout 1 cmd display power-off "$id" || exit 1
+            sleep 0.4
+            off=$(power_mode)
+            restore || exit 1
+            trap - EXIT
+            sleep 0.4
+            [ "$off" = OFF ] && [ "$(cv10_physical_id)" = "$physical" ] && [ "$(power_mode)" = ON ]
+            """;
     private final String packageName;
     private final int runtimeUid;
 
@@ -33,11 +70,15 @@ public final class Cv10RefreshUserService extends ICv10Refresh.Stub {
     }
 
     private String command(String... args) {
+        return command(2, args);
+    }
+
+    private String command(int timeoutSeconds, String... args) {
         try {
             if (Process.myUid() != 2000) throw new IllegalStateException("Wireless-debugging Shizuku required");
             java.lang.Process child = new ProcessBuilder(args).redirectErrorStream(true).start();
             try {
-                if (!child.waitFor(2, TimeUnit.SECONDS)) throw new IllegalStateException("System command timed out");
+                if (!child.waitFor(timeoutSeconds, TimeUnit.SECONDS)) throw new IllegalStateException("System command timed out");
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
                     StringBuilder output = new StringBuilder();
                     for (String line = r.readLine(); line != null; line = r.readLine()) {
@@ -114,6 +155,21 @@ public final class Cv10RefreshUserService extends ICv10Refresh.Stub {
             Log.w("Cv10SystemAccess", "Could not enable the application overlay", error);
         }
         return enabled;
+    }
+
+    @Override public synchronized boolean restartExternalDisplay(int displayId) {
+        verifyCaller();
+        if (displayId <= 0) return false;
+        try {
+            // The shell restores the same physical display even if the UI closes mid-restart.
+            command(12, "/system/bin/sh", "-c", RESTART_EXTERNAL_DISPLAY, "cv10-display",
+                    Integer.toString(displayId));
+            Log.i("Cv10DisplayRestart", "CV10 external display returned to ON, id=" + displayId);
+            return true;
+        } catch (RuntimeException error) {
+            Log.w("Cv10DisplayRestart", "Could not verify CV10 external display restart, id=" + displayId, error);
+            return false;
+        }
     }
 
     private String read() {

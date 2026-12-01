@@ -26,6 +26,10 @@
     <string name="desk_panel">CV10 协商输出</string>
     <string name="desk_panel_mode">%1$d × %2$d @ %3$s Hz</string>
     <string name="desk_panel_waiting">未检测到外显</string>
+    <string name="desk_display_restart">重启 CV10 外显</string>
+    <string name="desk_display_restarting">正在重启 CV10 外显…</string>
+    <string name="desk_display_restarted">CV10 外显已重新开启。</string>
+    <string name="desk_display_restart_failed">未能确认 CV10 外显已重启。请检查接线及手机的外显控制支持。</string>
     <string name="desk_absent">未连接</string>
     <string name="desk_granted">已授权</string>
     <string name="desk_denied">待授权</string>

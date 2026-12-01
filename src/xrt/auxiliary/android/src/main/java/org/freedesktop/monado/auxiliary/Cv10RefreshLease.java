@@ -17,6 +17,7 @@ import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.function.IntConsumer;
 import android.os.UserManager;
 import android.provider.Settings;
@@ -60,9 +61,10 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private String lastStatus = "";
     private final Runnable retry = this::refresh;
     private final Runnable timeout = () -> { if (binding != null && remote == null) failed("UserService callback timeout"); };
-    private IntConsumer accessResult;
-    private final Runnable accessTimeout = () -> {
-        completeSystemAccess(0);
+    private Callable<Integer> systemOperation;
+    private IntConsumer systemResult;
+    private final Runnable systemTimeout = () -> {
+        completeSystemOperation(0);
         refresh();
     };
 
@@ -179,7 +181,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         thread.start();
         work = new Handler(thread.getLooper());
         args = new Shizuku.UserServiceArgs(new ComponentName(context, Cv10RefreshUserService.class))
-                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(6);
+                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(7);
         if (!supportedPhone(context)) return;
         prefs.registerOnSharedPreferenceChangeListener(options);
         displays.registerDisplayListener(this, work);
@@ -198,22 +200,32 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     }
 
     public void enableSystemAccess(IntConsumer callback) {
+        requestSystemOperation(() -> remote.enableSystemAccess(), callback);
+    }
+
+    public void restartExternalDisplay(int displayId, IntConsumer callback) {
+        requestSystemOperation(() -> remote.restartExternalDisplay(displayId) ? 1 : 0, callback);
+    }
+
+    private void requestSystemOperation(Callable<Integer> operation, IntConsumer callback) {
         work.post(() -> {
-            if (!supportedPhone(context) || accessResult != null) {
+            if (!supportedPhone(context) || systemResult != null) {
                 main.post(() -> callback.accept(0));
                 return;
             }
-            accessResult = callback;
-            work.postDelayed(accessTimeout, 8000);
+            systemOperation = operation;
+            systemResult = callback;
+            work.postDelayed(systemTimeout, 8000);
             refresh();
         });
     }
 
-    private void completeSystemAccess(int enabled) {
-        IntConsumer callback = accessResult;
-        accessResult = null;
-        work.removeCallbacks(accessTimeout);
-        if (callback != null) main.post(() -> callback.accept(enabled));
+    private void completeSystemOperation(int result) {
+        IntConsumer callback = systemResult;
+        systemResult = null;
+        systemOperation = null;
+        work.removeCallbacks(systemTimeout);
+        if (callback != null) main.post(() -> callback.accept(result));
     }
 
     /** The worker serializes menu actions with system-setting notifications and service callbacks. */
@@ -331,7 +343,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private void failed(String why) {
         Log.w(TAG, why);
         if (connected && prefs.getBoolean(ENABLED, false)) sessionHandled = true;
-        if (accessResult != null) completeSystemAccess(0);
+        if (systemResult != null) completeSystemOperation(0);
         if (trialEnd != 0 && !pending()) {
             trialEnd = 0;
             prefs.edit().putString(TRIAL, "failed").commit();
@@ -359,7 +371,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             }
         };
         binding = c;
-        status("Opening Shizuku for a refresh setting change");
+        status("Opening Shizuku for an Android system operation");
         work.removeCallbacks(timeout);
         work.postDelayed(timeout, 6500);
         // SDK 13.1.5 delivers and mutates its unsynchronized connection set on the main looper.
@@ -396,16 +408,16 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         if (!supportedPhone(context)) return;
         work.removeCallbacks(retry);
         try {
-            if (accessResult != null) {
+            if (systemOperation != null) {
                 if (remote == null) {
-                    if (!attach()) completeSystemAccess(0);
+                    if (!attach()) completeSystemOperation(0);
                     return;
                 }
                 try {
-                    completeSystemAccess(remote.enableSystemAccess());
+                    completeSystemOperation(systemOperation.call());
                 } catch (Exception e) {
-                    Log.w(TAG, "System access request failed", e);
-                    completeSystemAccess(0);
+                    Log.w(TAG, "Android system operation failed", e);
+                    completeSystemOperation(0);
                 }
             }
             if ("testing".equals(prefs.getString(TRIAL,""))) { refreshTrial(); return; }

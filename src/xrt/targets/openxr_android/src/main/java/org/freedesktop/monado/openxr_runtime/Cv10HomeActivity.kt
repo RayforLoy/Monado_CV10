@@ -70,6 +70,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private var displayedStatus = ""
     private var promptedGlass: Int? = null
     private var authorizingServices = false
+    private var restartingDisplay = false
     private var compatibilityContent: LinearLayout? = null
     private var displayedCompatibility: Cv10Compatibility.Report? = null
     private var dpSourceAdvertised = false
@@ -262,6 +263,21 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         }
     }
 
+    private fun restartCv10Display(displayId: Int) {
+        refreshUi.runAuthorized {
+            if (isDestroyed || restartingDisplay) return@runAuthorized
+            restartingDisplay = true
+            notifyDevice()
+            Cv10RefreshLease.get(this).restartExternalDisplay(displayId) { result ->
+                restartingDisplay = false
+                if (isDestroyed) return@restartExternalDisplay
+                notifyDevice()
+                val status = if (result == 1) S.desk_display_restarted else S.desk_display_restart_failed
+                android.widget.Toast.makeText(this, status, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     internal fun link(url: String) {
         try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url))) } catch (_: ActivityNotFoundException) { message(getString(S.desk_browser)) }
     }
@@ -292,13 +308,19 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             promptedGlass = glass.deviceId
             Cv10UsbAccess.request(this,usb,glass)
         }
-        val state = listOf(overlayAllowed,volumeKeys,refresh,authorizingServices,recordLabel,
+        val restartTarget = panel?.takeIf { it.displayId > 0 && MonadoView.hasCv10DisplayIdentity(it) }
+        val state = listOf(overlayAllowed,volumeKeys,refresh,authorizingServices,restartingDisplay,recordLabel,
             headsetAudio,audioAccess,audioRestore,
-            checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,output).joinToString("|")
+            checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,restartTarget?.displayId,output).joinToString("|")
         if (state == displayedStatus && page.childCount > 0) return
         displayedStatus = state
         page.removeAllViews(); heading(S.desk_device)
         line(getString(S.desk_panel) + " · " + output, page)
+        if (Cv10RefreshLease.supportedPhone(this)) {
+            val label = if (restartingDisplay) S.desk_display_restarting else S.desk_display_restart
+            button(getString(label)) { restartTarget?.let { restartCv10Display(it.displayId) } }
+                .isEnabled = restartTarget != null && !restartingDisplay
+        }
         if (Cv10VrRecording.supported()) {
             button(getString(recordLabel)) { Cv10VrRecording.toggle(this, true) }.isEnabled = Cv10VrRecording.buttonEnabled()
             if (Cv10VrRecording.isWaiting()) line(getString(org.freedesktop.monado.auxiliary.R.string.cv10_video_waiting))
