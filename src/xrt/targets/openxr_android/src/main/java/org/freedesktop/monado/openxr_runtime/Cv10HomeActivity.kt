@@ -309,7 +309,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             row(S.desk_audio_restore) {
                 refreshUi.runAuthorized { Cv10AudioRouting.get(this).recoverAfterExit() }
             }
-        } else if (!audioAccess) line(getString(S.desk_audio_authorize))
+        } else if (headsetAudio && !audioAccess) line(getString(S.desk_audio_authorize))
         deviceCards = LinearLayout(this).apply { orientation = if (resources.configuration.screenWidthDp >= 720) 0 else 1 }
         page.addView(deviceCards)
         when {
@@ -369,7 +369,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 dialog.dismiss()
                 Cv10AudioRouting.setHeadset(this, index == 1)
                 notifyDevice()
-                if (!Cv10AudioRouting.authorized()) refreshUi.runAuthorized(::notifyDevice)
+                if (index == 1 && !Cv10AudioRouting.authorized()) refreshUi.runAuthorized(::notifyDevice)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()

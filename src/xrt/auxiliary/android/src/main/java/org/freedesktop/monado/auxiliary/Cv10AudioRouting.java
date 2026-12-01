@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Handler;
@@ -23,6 +24,7 @@ public final class Cv10AudioRouting {
     private static final String PREFS = "cv10_audio_route";
     private static final String HEADSET = "headset";
     private static final String JOURNAL = "restore_route";
+    private static final int NO_DEVICE = -1;
     private static Cv10AudioRouting instance;
     private final Context app;
     private final AudioManager audio;
@@ -31,7 +33,8 @@ public final class Cv10AudioRouting {
     private final Handler work;
     private final Shizuku.UserServiceArgs args;
     private ServiceConnection binding;
-    private boolean startRequested;
+    private boolean routeToUsb;
+    private int routedDeviceId = NO_DEVICE;
     private volatile boolean active;
     private final Runnable end = this::finishSession;
     private final Runnable timeout = this::failed;
@@ -46,18 +49,29 @@ public final class Cv10AudioRouting {
         audio = app.getSystemService(AudioManager.class);
         options = prefs(app);
         args = new Shizuku.UserServiceArgs(new ComponentName(app, Cv10AudioRouteService.class))
-                .processNameSuffix("cv10_audio_route").daemon(false).version(2);
+                .processNameSuffix("cv10_audio_route").daemon(false).version(3);
         HandlerThread thread = new HandlerThread(TAG);
         thread.start();
         work = new Handler(thread.getLooper());
-        Shizuku.addBinderReceivedListener(this::recoverAfterExit);
+        if (audio != null) {
+            audio.registerAudioDeviceCallback(new AudioDeviceCallback() {
+                @Override public void onAudioDevicesAdded(AudioDeviceInfo[] devices) {
+                    if (active) reconcile();
+                }
+
+                @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) {
+                    if (active) reconcile();
+                }
+            }, work);
+        }
+        Shizuku.addBinderReceivedListener(() -> work.post(this::reconcile));
     }
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    public static boolean prefersHeadset(Context context) { return prefs(context).getBoolean(HEADSET, false); }
+    public static boolean prefersHeadset(Context context) { return prefs(context).getBoolean(HEADSET, true); }
 
     public static void setHeadset(Context context, boolean headset) {
         prefs(context).edit().putBoolean(HEADSET, headset).apply();
@@ -78,20 +92,17 @@ public final class Cv10AudioRouting {
             }
             if (active) return;
             active = true;
-            startRequested = true;
+            routeToUsb = prefersHeadset(app);
             reconcile();
         });
     }
 
     private void finishSession() {
-        active = startRequested = false;
-        if (options.contains(JOURNAL) && !authorized()) {
-            show(R.string.cv10_audio_restore_needed);
-        }
+        active = false;
         reconcile();
     }
 
-    /** A restored Shizuku connection only services a pending XR exit. */
+    /** The home activity can retry an interrupted restore after XR exits. */
     public void recoverAfterExit() {
         work.post(() -> {
             if (!active && options.contains(JOURNAL)) reconcile();
@@ -99,40 +110,54 @@ public final class Cv10AudioRouting {
     }
 
     static boolean isGlassOutput(AudioDeviceInfo device) {
-        if (device.getType() != AudioDeviceInfo.TYPE_USB_HEADSET &&
-                device.getType() != AudioDeviceInfo.TYPE_USB_DEVICE &&
-                device.getType() != AudioDeviceInfo.TYPE_USB_ACCESSORY) return false;
-        String name = String.valueOf(device.getProductName()).toLowerCase(Locale.ROOT);
-        return name.contains("huawei glass") || name.contains("huawei vr glass") || name.contains("cv10");
+        return device.isSink() && usbOutputPriority(device.getType(), device.getProductName()) > 0;
     }
 
-    private int glassOutputId() {
-        if (audio != null) {
-            for (AudioDeviceInfo output : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-                if (isGlassOutput(output)) return output.getId();
+    static int usbOutputPriority(int type, CharSequence productName) {
+        String name = String.valueOf(productName).toLowerCase(Locale.ROOT);
+        if (!name.contains("huawei glass") && !name.contains("huawei vr glass") && !name.contains("cv10")) return 0;
+        return switch (type) {
+            case AudioDeviceInfo.TYPE_USB_HEADSET -> 3;
+            case AudioDeviceInfo.TYPE_USB_DEVICE -> 2;
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY -> 1;
+            default -> 0;
+        };
+    }
+
+    private int desiredOutputId() {
+        if (!active || !routeToUsb || audio == null) return NO_DEVICE;
+        int bestId = NO_DEVICE;
+        int bestPriority = 0;
+        for (AudioDeviceInfo output : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int priority = usbOutputPriority(output.getType(), output.getProductName());
+            if (!output.isSink() || priority == 0) continue;
+            if (priority > bestPriority || (priority == bestPriority && output.getId() == routedDeviceId)) {
+                bestId = output.getId();
+                bestPriority = priority;
             }
         }
-        return -1;
+        return bestId;
+    }
+
+    private boolean alreadyRouted(int desiredId) {
+        return desiredId == routedDeviceId && (desiredId != NO_DEVICE || !options.contains(JOURNAL));
     }
 
     private void reconcile() {
         if (binding != null) return;
-        boolean restore = !active && options.contains(JOURNAL);
-        if (!restore && !startRequested) return;
+        int desiredId = desiredOutputId();
+        if (alreadyRouted(desiredId)) return;
         if (!authorized()) {
-            if (startRequested && options.contains(HEADSET) && glassOutputId() >= 0)
-                show(R.string.cv10_audio_route_unavailable);
-            startRequested = false;
-            return;
-        }
-        if (startRequested && glassOutputId() < 0 && !options.contains(JOURNAL)) {
-            startRequested = false;
+            if (desiredId == NO_DEVICE && options.contains(JOURNAL)) show(R.string.cv10_audio_restore_needed);
+            else if (desiredId != NO_DEVICE) show(R.string.cv10_audio_route_unavailable);
             return;
         }
         bind();
     }
 
     private void apply(ICv10AudioRoute service) throws RemoteException {
+        int desiredId = desiredOutputId();
+        if (alreadyRouted(desiredId)) return;
         String journal = options.getString(JOURNAL, null);
         if (journal != null) {
             if (!service.restore(journal) || !options.edit().remove(JOURNAL).commit()) {
@@ -141,22 +166,24 @@ public final class Cv10AudioRouting {
             }
             Log.i(TAG, "Restored pre-XR media output preferences");
         }
-        if (!active || !startRequested) return;
-        int headsetId = glassOutputId();
-        if (headsetId < 0) return;
-        boolean headset = prefersHeadset(app);
-        String plan = service.plan(headsetId, headset);
+        routedDeviceId = NO_DEVICE;
+        if (desiredId == NO_DEVICE) return;
+        String plan = service.planUsbHeadset(desiredId);
         if (plan == null) {
             show(R.string.cv10_audio_route_unavailable);
             return;
         }
-        if (plan.isEmpty()) return;
+        if (plan.isEmpty()) {
+            routedDeviceId = desiredId;
+            return;
+        }
         if (!options.edit().putString(JOURNAL, plan).commit()) {
             show(R.string.cv10_audio_route_unavailable);
             return;
         }
         if (service.apply(plan)) {
-            Log.i(TAG, "XR media output set to " + (headset ? "VR Glass" : "Android's other media devices"));
+            routedDeviceId = desiredId;
+            Log.i(TAG, "XR media output prefers CV10 USB device id=" + desiredId);
             return;
         }
         if (service.restore(plan)) options.edit().remove(JOURNAL).commit();
@@ -174,7 +201,6 @@ public final class Cv10AudioRouting {
                         Log.w(TAG, "XR media output change interrupted", e);
                         failed();
                     } finally {
-                        startRequested = false;
                         detach();
                     }
                 });
@@ -199,9 +225,8 @@ public final class Cv10AudioRouting {
     }
 
     private void failed() {
-        boolean restore = options.contains(JOURNAL);
-        if (restore || startRequested) show(restore ? R.string.cv10_audio_restore_needed : R.string.cv10_audio_route_unavailable);
-        startRequested = false;
+        if (options.contains(JOURNAL)) show(R.string.cv10_audio_restore_needed);
+        else if (active && routeToUsb) show(R.string.cv10_audio_route_unavailable);
         detach();
     }
 

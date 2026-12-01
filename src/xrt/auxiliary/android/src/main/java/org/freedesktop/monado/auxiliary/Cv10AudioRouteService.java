@@ -36,7 +36,7 @@ public final class Cv10AudioRouteService extends ICv10AudioRoute.Stub {
         return Binder.clearCallingIdentity();
     }
 
-    @Override public String plan(int headsetDeviceId, boolean headset) {
+    @Override public String planUsbHeadset(int headsetDeviceId) {
         long identity = shellIdentity();
         try {
             Device target = null;
@@ -54,14 +54,14 @@ public final class Cv10AudioRouteService extends ICv10AudioRoute.Stub {
             for (Map.Entry<Integer, Object> strategy : strategies.entrySet()) {
                 List<Device> preferred = policy.preferred(strategy.getValue());
                 boolean excluded = policy.excluded(strategy.getValue(), target);
-                if (headset ? preferred.equals(List.of(target)) && !excluded : excluded) continue;
+                if (preferred.equals(List.of(target)) && !excluded) continue;
                 JSONArray previous = new JSONArray();
                 for (Device device : preferred) previous.put(device.toJson());
                 changes.put(new JSONObject().put("id", strategy.getKey()).put("preferred", previous)
                         .put("excluded", excluded));
             }
             if (changes.length() == 0) return "";
-            return new JSONObject().put("headset", headset).put("target", target.toJson())
+            return new JSONObject().put("headset", true).put("target", target.toJson())
                     .put("changes", changes).toString();
         } catch (ReflectiveOperationException | JSONException | RuntimeException e) {
             Log.w(TAG, "Android media routing is unavailable", e);
@@ -81,6 +81,7 @@ public final class Cv10AudioRouteService extends ICv10AudioRoute.Stub {
             Device target = Device.fromJson(plan.getJSONObject("target"));
             Policy policy = new Policy();
             boolean headset = plan.getBoolean("headset");
+            if (!restoring && !headset) return false;
             JSONArray changes = plan.getJSONArray("changes");
             boolean succeeded = true;
             for (int i = 0; i < changes.length(); i++) {
@@ -97,12 +98,8 @@ public final class Cv10AudioRouteService extends ICv10AudioRoute.Stub {
                 }
                 if (!policy.preferred(strategy).equals(previous) || policy.excluded(strategy, target) != excluded)
                     return false;
-                if (headset) {
-                    if (!policy.writePreferred(strategy, List.of(target))) return false;
-                    if (!policy.preferred(strategy).equals(List.of(target))) return false;
-                } else if (!policy.writeExcluded(strategy, target, true) || !policy.excluded(strategy, target)) {
-                    return false;
-                }
+                if (!policy.writePreferred(strategy, List.of(target))) return false;
+                if (!policy.preferred(strategy).equals(List.of(target)) || policy.excluded(strategy, target)) return false;
             }
             return succeeded;
         } catch (ReflectiveOperationException | JSONException | RuntimeException e) {
@@ -121,8 +118,12 @@ public final class Cv10AudioRouteService extends ICv10AudioRoute.Stub {
             // Keep any choice Samsung's output picker or another client made after us.
             if (!current.equals(List.of(target)) || currentExcluded) return true;
             if (!current.equals(previous) && !policy.writePreferred(strategy, previous)) return false;
-            return !excluded || policy.writeExcluded(strategy, target, true);
+            if (!excluded || policy.writeExcluded(strategy, target, true)) return true;
+            // Leave an actionable journal when restoring the old exclusion fails.
+            if (policy.preferred(strategy).equals(previous)) policy.writePreferred(strategy, List.of(target));
+            return false;
         }
+        // A pre-update System Default journal may have put the CV10 USB output on this list.
         if (!currentExcluded) return true;
         List<Device> expected = new ArrayList<>(previous);
         expected.remove(target); // Android removes a non-default device from its preferred list.

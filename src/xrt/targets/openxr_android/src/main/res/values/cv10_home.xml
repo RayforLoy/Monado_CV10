@@ -1,8 +1,8 @@
 <resources>
     <string name="desk_audio">VR audio output</string>
     <string name="desk_audio_default">System default</string>
-    <string name="desk_audio_headset">VR Glass speakers</string>
-    <string name="desk_audio_authorize">Audio switching uses Shizuku at VR entry and exit.</string>
+    <string name="desk_audio_headset">CV10 USB speakers</string>
+    <string name="desk_audio_authorize">Prefer the CV10 USB speakers during XR with Shizuku.</string>
     <string name="desk_audio_restore">Restore pre-VR audio output with Shizuku</string>
     <string name="desk_device">Device</string>
     <string name="desk_apps">Apps</string>
