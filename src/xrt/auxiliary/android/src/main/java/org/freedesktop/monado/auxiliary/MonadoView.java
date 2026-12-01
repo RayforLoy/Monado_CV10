@@ -122,17 +122,8 @@ public class MonadoView extends SurfaceView
         boolean ambiguousFallback = false;
         for (Display display : manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
             if (!display.isValid()) continue;
-            // Some phones (e.g. XREAL Beam Pro) report the sink name as "HDMI Screen" and only
-            // expose HUAWEIAV03 through the EDID product info.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                DeviceProductInfo info = display.getDeviceProductInfo();
-                String productName = info == null ? null : info.getName();
-                if (productName != null && Cv10DisplayPortLink.DISPLAY_NAME.equalsIgnoreCase(productName.trim())) {
-                    return display;
-                }
-            }
+            if (hasCv10DisplayIdentity(display)) return display;
             String name = display.getName().trim();
-            if (Cv10DisplayPortLink.DISPLAY_NAME.equalsIgnoreCase(name)) return display;
             if (name.equals(Cv10PocketXrDisplayService.COMPATIBILITY_DISPLAY_NAME)
                     || name.equals(Cv10PocketXrDisplayService.CV10_DISPLAY_NAME)) {
                 continue;
@@ -143,6 +134,18 @@ public class MonadoView extends SurfaceView
             }
         }
         return ambiguousFallback ? null : fallback;
+    }
+
+    public static boolean hasCv10DisplayIdentity(Display display) {
+        // Some phones label the display "HDMI Screen" and only expose HUAWEIAV03 in the EDID.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            DeviceProductInfo info = display.getDeviceProductInfo();
+            String productName = info == null ? null : info.getName();
+            if (productName != null && Cv10DisplayPortLink.DISPLAY_NAME.equalsIgnoreCase(productName.trim())) {
+                return true;
+            }
+        }
+        return Cv10DisplayPortLink.DISPLAY_NAME.equalsIgnoreCase(display.getName().trim());
     }
 
     private static boolean hasCv10Mode(Display display) {

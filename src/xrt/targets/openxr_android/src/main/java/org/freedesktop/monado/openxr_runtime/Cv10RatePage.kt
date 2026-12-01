@@ -85,8 +85,8 @@ internal class Cv10RatePage(private val activity: Cv10HomeActivity, private val 
             prefs.getString(Lease.MANUAL,"") == Lease.RESTORING -> S.desk_pending
             prefs.getString(Lease.MANUAL,"") == Lease.HELD -> S.desk_hold
             !prefs.getString(Lease.MANUAL,"").isNullOrEmpty() -> S.desk_rate_applying
+            Lease.get(activity).restorePending() -> S.desk_pending
             prefs.getBoolean(Lease.ENABLED,false) -> S.desk_session
-            prefs.getBoolean(Lease.PENDING,false) -> S.desk_pending
             else -> S.desk_auto
         }
         return activity.getString(mode)

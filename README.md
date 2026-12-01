@@ -4,6 +4,12 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
+**v0.1.4-rc.10** 发布 ARM64 完整版，内置手机、CF20、原厂 6DoF 左右手模型和定位资源。包名仍为 `org.cv10.monado.out_of_process.launcher_preview`，版本代码为 113，可覆盖同签名的预览版。[ARM64 完整版与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.10) · [Fold7 换机交接](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/fold7-rc10-handoff-20261201.md)
+
+全新安装后首次打开 Monado CV10 会进入兼容性检查。之后可从「设置 → 诊断 → CV10 兼容性检查」手动打开，覆盖更新照常进入首页。检查涵盖 Android 与 ARM ABI、Vulkan、USB 及访问权限、DP 视频、外显时序和 OpenXR Runtime Broker。已识别 USB 而外显未就绪时，检查支持视频的 USB-C 线、扩展坞输出口和系统外显模式。系统缺少 DP 能力证据时显示「待验证」。
+
+首页「VR 音频输出」可选「VR Glass 扬声器」或「系统默认」，于下次进入 VR 时生效。「系统默认」由 Android 在其余媒体设备中选择输出，其他同时播放的媒体也可能受此设置影响。点击「录制头显」并按 Android 提示授权，录制会保存眼镜双目画面和当前 OpenXR 应用允许捕获的播放音频。MP4 保存在 `Movies/Monado CV10`。[Android 播放捕获说明](https://developer.android.com/media/platform/av-capture)
+
 **v0.1.4-rc.9** 的 ARM64 预览包沿用 `org.cv10.monado.out_of_process.launcher_preview` 和既有签名。设备首页显示 CV10 协商输出，并集中提供头显录屏和系统服务。使用手机手柄时可长按菜单开始或停止录制，文件保存到相册的 `Movies/Monado CV10`。普通手机手柄申请 Android 竖屏，Xbox 界面申请横屏。CF20 和手机的激光俯仰角可在「设置 → 手柄与输入」分别调整。[rc.9 安装包、配套工具与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.9)
 
 首页的 Shizuku 一键配置可启用手机音量键服务、悬浮窗和持续高刷。Shizuku 未运行时会打开其管理器。新安装的虚拟瞳距为 71 mm，渲染分辨率为每眼 2240×2240，开启中心锐化，眼镜亮度为 4 档，Pocket XR 预览开启宽画布。既有安装优先读取用户设置。公开包包含项目生成的手机模型，支持导入已校准的 CF20 模型。原厂 6DoF 模型和定位模块可在本地构建时加入，见下文的构建参数。[Fold7 交接和实测](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/fold7-rc9-handoff-20261129.md)
@@ -24,7 +30,11 @@ Fold7 使用原版 Hello XR 做同动对照时，诊断构建的运动中重复�
 
 手机手柄的音量栏旁有长按菜单键，可切换 VR / Xbox 布局或关闭手柄。关闭时屏幕中央会显示双击恢复提示。Xbox 布局向本机 OpenXR 应用提供游戏手柄；ALVR 可使用 Touch 动作。Windows 游戏需要原生 XInput 时，从发布页下载 Windows 接收端，在「设置 → 手柄与输入」配对后从长按菜单切换。[Windows 配对说明](tools/cv10-gamepad/README.md)
 
-手机刷新率位于「设置 → 显示与画质 → 刷新率」。默认跟随系统。列表按手机当前分辨率提供候选档位，单独显示眼镜的面板频率。除已验证的 Fold7 120 Hz 路径外，先通过八秒试用并核对原设置恢复，再开放会话提频和持续保持。高级提频需要 Shizuku 13 或更高版本。此版通过静态构建与主机侧校验，镜片呈现、手机实际刷新率、触感和串流输入仍待本版实机复测。
+手机刷新率位于「设备 → 系统服务」。默认跟随系统。列表按手机当前分辨率提供候选档位，单独显示眼镜的面板频率。除已验证的 Fold7 120 Hz 路径外，先通过八秒试用并核对原设置恢复，再开放会话提频和持续保持。
+
+会话高刷和媒体输出切换在进入 VR 时通过 Shizuku 13 或以上版本写入 Android，退出时恢复原值。Android 在会话期间持有设置。退出时如果 Shizuku 已停止，运行时会在下一次启动 Shizuku 时完成恢复。「持续保持高刷」使用显式的开启和恢复操作。
+
+常规构建关闭由 Shizuku 服务持有虚拟屏的旧 Pocket XR 预览入口。调试该入口的构建可显式指定 `-Pcv10PocketXrLegacyPreview=true`。
 
 **v0.1.4-rc.4** 在第三方 OpenXR 会话中自动显示竖屏手机手柄。中央点阵触摸板可滑动，轻点后抬手确认，滑动和长时间按住都只传递触点。手柄显示时手机窗口亮度为 10%，隐藏后恢复应用自己的亮度。CF20 和手机可以分别占用左右手，也可以在启动器交换。CF20 支持华为按键、触控板、手柄电量和旋转角速度，头显可向应用发送佩戴事件。Fold7 版 APK 为 arm64-v8a，沿用 `org.cv10.monado.out_of_process.launcher_preview` 和此前的签名，可覆盖 rc.3。[下载与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.4) · [Fold7 实测与应用接入](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-company-handoff/docs/fold7-dual-controller.md)
 

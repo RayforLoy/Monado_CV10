@@ -9,12 +9,12 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
 import android.hardware.display.DisplayManager;
-import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 import java.util.Objects;
 import java.util.function.IntConsumer;
@@ -36,6 +36,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     public static final String REQUESTED = "requested", APPLYING = "applying", HELD = "held", RESTORING = "restoring";
     private static final String MANUAL_ORIGINAL = "manual_original";
     private static final String ORIGINAL = "original_value";
+    private static final String APPLIED_RATE = "applied_rate";
     private static final String RATE = "min_refresh_rate";
     public static final String RATE_CHOICE = "rate_choice", VERIFIED = "verified_mode", TRIAL = "trial_phase";
     private long trialEnd;
@@ -51,14 +52,11 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private final SharedPreferences prefs;
     private final Handler work;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Binder lifetime = new Binder();
     private final Shizuku.UserServiceArgs args;
     private ServiceConnection binding;
     private ICv10Refresh remote;
-    private boolean bound, connected, suppressed, owned, warnedPermission;
-    private IBinder server;
-    private long nextAttach;
-    private int failures;
+    private boolean bound, sessionHandled, owned;
+    private volatile boolean connected;
     private String lastStatus = "";
     private final Runnable retry = this::refresh;
     private final Runnable timeout = () -> { if (binding != null && remote == null) failed("UserService callback timeout"); };
@@ -79,6 +77,16 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         return ("org.cv10.monado.out_of_process".equals(runtimePackage)
                 || "org.cv10.monado.out_of_process.launcher_preview".equals(runtimePackage))
                 && context.getSystemService(UserManager.class).isSystemUser();
+    }
+
+    public static boolean shizukuAuthorized() {
+        try {
+            return Shizuku.pingBinder() && Shizuku.getVersion() >= 13 &&
+                    Shizuku.getUid() == Process.SHELL_UID &&
+                    Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     public static String configuration(Context context, String hz) {
@@ -122,10 +130,17 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     private void refreshTrial() throws Exception {
         long now = SystemClock.elapsedRealtime();
         if (trialEnd > now && !pending()) {
-            if (remote == null) { attach(); work.postDelayed(retry, Math.max(1, trialEnd - now)); return; }
+            if (remote == null) {
+                if (!attach()) {
+                    trialEnd = 0;
+                    prefs.edit().putString(TRIAL, "failed").commit();
+                }
+                return;
+            }
             String before = read();
-            if (!prefs.edit().putString(ORIGINAL, before).putBoolean(PENDING,true).commit()) return;
-            if (!target().equals(before)) owned = remote.acquireRate(before, lifetime, target());
+            if (!recordOriginal(before) || (!target().equals(before) && !remote.persistRate(before, target()))) {
+                trialEnd = 0;
+            }
         }
         if (trialEnd > now) { work.postDelayed(retry,trialEnd - now); return; }
         Display phone = displays.getDisplay(Display.DEFAULT_DISPLAY);
@@ -133,15 +148,14 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
                 && Math.abs(phone.getMode().getRefreshRate() - Float.parseFloat(target())) < 1f
                 && configuration(context,target()).equals(trialConfiguration);
         String before = prefs.getString(ORIGINAL,null);
-        if (pending() && !Objects.equals(before,read()) && target().equals(read())) {
+        if (pending() && !Objects.equals(before,read()) && appliedRate().equals(read())) {
             if (remote == null) { attach(); return; }
-            if (!restore()) { failed("Trial restore pending"); return; }
+            if (!restore()) { Log.w(TAG, "Trial restore pending"); return; }
         } else if (pending()) clearJournal();
         passed &= Objects.equals(before,read());
         prefs.edit().putString(TRIAL,passed ? "passed" : "failed")
                 .putString(VERIFIED,passed ? trialConfiguration : "").commit();
         trialEnd = 0;
-        detach(true);
     }
 
     public static synchronized Cv10RefreshLease get(Context context) {
@@ -165,7 +179,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         thread.start();
         work = new Handler(thread.getLooper());
         args = new Shizuku.UserServiceArgs(new ComponentName(context, Cv10RefreshUserService.class))
-                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(5);
+                .daemon(false).processNameSuffix("cv10_refresh").tag("cv10_refresh").version(6);
         if (!supportedPhone(context)) return;
         prefs.registerOnSharedPreferenceChangeListener(options);
         displays.registerDisplayListener(this, work);
@@ -173,23 +187,8 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
                 new ContentObserver(work) {
                     @Override public void onChange(boolean self) { observe(); }
                 });
-        Shizuku.addBinderReceivedListenerSticky(() -> work.post(this::serverChanged));
-        Shizuku.addBinderDeadListener(() -> work.post(this::serverChanged));
+        Shizuku.addBinderReceivedListener(this::schedule);
         Shizuku.addRequestPermissionResultListener((code, result) -> schedule());
-    }
-
-    private void serverChanged() {
-        IBinder now = Shizuku.getBinder();
-        if (now != null && !now.pingBinder()) now = null;
-        if (!Objects.equals(now, server)) {
-            if (owned && remote != null && remote.asBinder().pingBinder()) restore();
-            detach(false);
-            server = now;
-            failures = 0;
-            nextAttach = 0;
-            status(now == null ? "Shizuku server disconnected" : "New Shizuku server binder received");
-        }
-        refresh();
     }
 
     public static void recoverFromLauncher(Service service) { get(service).schedule(); }
@@ -205,7 +204,6 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
                 return;
             }
             accessResult = callback;
-            nextAttach = 0;
             work.postDelayed(accessTimeout, 8000);
             refresh();
         });
@@ -241,14 +239,14 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         String actual = read();
         // Finish any existing session lease before taking a separate snapshot for the manual hold.
         if (pending()) {
-            if (target().equals(actual)) {
+            if (appliedRate().equals(actual)) {
                 if (remote == null) { attach(); return; }
-                if (!restore()) { failed("Session restore pending before manual mode"); return; }
+                if (!restore()) { Log.w(TAG, "Session restore pending before manual mode"); return; }
             } else clearJournal();
             actual = read();
         }
         if (!RESTORING.equals(phase) && !verifiedTarget()) {
-            if (REQUESTED.equals(phase)) { clearManual(); detach(true); return; }
+            if (REQUESTED.equals(phase)) { clearManual(); return; }
             if (!prefs.edit().putString(MANUAL, RESTORING).commit()) { failed("Restore request pending"); return; }
             phase = RESTORING;
         }
@@ -262,7 +260,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         String before = prefs.getString(MANUAL_ORIGINAL, null);
         if (APPLYING.equals(phase)) {
             if (!target().equals(actual)) {
-                if (!Objects.equals(actual, before)) { clearManual(); detach(true); return; }
+                if (!Objects.equals(actual, before)) { clearManual(); return; }
                 if (remote == null) { attach(); return; }
                 if (!remote.persistRate(before,target()) || !target().equals(read())) {
                     failed("Manual refresh write deferred"); return;
@@ -281,7 +279,6 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             clearManual();
             status("External refresh change retained");
         }
-        detach(true);
     }
 
     private void schedule() { work.post(this::refresh); }
@@ -297,8 +294,7 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     public void onUnbound() { work.post(() -> {
         Log.i(TAG, "Android XR service unbound");
         bound = connected = false;
-        suppressed = false;
-        warnedPermission = false;
+        sessionHandled = owned = false;
         refresh();
     }); }
 
@@ -309,58 +305,43 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
     }
 
     private boolean pending() { return prefs.getBoolean(PENDING, false); }
+    public boolean restorePending() { return !connected && pending(); }
     private String read() { return Settings.System.getString(context.getContentResolver(), RATE); }
+    private String appliedRate() { return prefs.getString(APPLIED_RATE, target()); }
+    private boolean recordOriginal(String before) {
+        return prefs.edit().putBoolean(PENDING, true).putString(ORIGINAL, before)
+                .putString(APPLIED_RATE, target()).commit();
+    }
     private void clearJournal() {
         owned = false;
-        if (!prefs.edit().remove(PENDING).remove(ORIGINAL).commit())
+        if (!prefs.edit().remove(PENDING).remove(ORIGINAL).remove(APPLIED_RATE).commit())
             Log.w(TAG, "Refresh journal clear failed");
     }
 
     private void observe() {
         try {
             if (prefs.contains(MANUAL)) { refresh(); return; }
-            if (owned && !target().equals(read())) {
-                suppressed = true;
-                try { if (remote != null) remote.relinquish(); }
-                finally { clearJournal(); }
+            if (owned && !appliedRate().equals(read())) {
+                clearJournal();
                 status("Manual refresh change retained until XR/display disconnect");
-                refresh();
             }
         } catch (Exception e) { Log.w(TAG, "Could not inspect refresh change", e); }
     }
 
-    private void retryAfter(long delay) {
-        work.removeCallbacks(retry);
-        work.postDelayed(retry, delay);
-    }
-
     private void failed(String why) {
         Log.w(TAG, why);
-        detach(true);
-        failures = Math.min(failures + 1, 5);
-        long delay = Math.min(12000, 500L << failures);
-        nextAttach = SystemClock.uptimeMillis() + delay;
-        retryAfter(delay);
+        if (connected && prefs.getBoolean(ENABLED, false)) sessionHandled = true;
+        if (accessResult != null) completeSystemAccess(0);
+        if (trialEnd != 0 && !pending()) {
+            trialEnd = 0;
+            prefs.edit().putString(TRIAL, "failed").commit();
+        }
+        detach();
     }
 
-    private void attach() {
-        if (binding != null) return;
-        long remaining = nextAttach - SystemClock.uptimeMillis();
-        if (remaining > 0) { retryAfter(remaining); return; }
-        if (!Shizuku.pingBinder()) {
-            status("Waiting for Shizuku server"); retryAfter(3000); return;
-        }
-        if (Shizuku.getVersion() < 13 || Shizuku.getUid() != 2000) {
-            status("Waiting for Shizuku 13+ running as wireless-debugging shell"); retryAfter(5000); return;
-        }
-        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            status("Waiting for Shizuku user authorization");
-            if (connected && prefs.getBoolean(ENABLED, false) && !warnedPermission) {
-                warnedPermission = true;
-                main.post(() -> Toast.makeText(context, "保持高刷新率需要授权：打开 Shizuku → 已授权应用 → Monado CV10。", Toast.LENGTH_LONG).show());
-            }
-            retryAfter(5000); return;
-        }
+    private boolean attach() {
+        if (binding != null) return true;
+        if (!shizukuAuthorized()) return false;
         final IBinder expectedServer = Shizuku.getBinder();
         ServiceConnection c = new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -378,39 +359,35 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             }
         };
         binding = c;
-        status("Binding Shizuku UserService, attempt " + (failures + 1));
+        status("Opening Shizuku for a refresh setting change");
         work.removeCallbacks(timeout);
         work.postDelayed(timeout, 6500);
         // SDK 13.1.5 delivers and mutates its unsynchronized connection set on the main looper.
         main.post(() -> {
             try {
-                if (Objects.equals(expectedServer, Shizuku.getBinder())) {
-                    // A daemon death can prevent an earlier unbind(false) from clearing the SDK cache.
-                    try { Shizuku.unbindUserService(args, null, false); }
-                    catch (RuntimeException e) { Log.d(TAG, "Previous UserService callback unavailable", e); }
-                    Shizuku.bindUserService(args, c);
-                }
+                if (!Objects.equals(expectedServer, Shizuku.getBinder())) return;
+                try { Shizuku.unbindUserService(args, null, false); }
+                catch (RuntimeException e) { Log.d(TAG, "Previous UserService callback unavailable", e); }
+                Shizuku.bindUserService(args, c);
             } catch (RuntimeException e) {
                 work.post(() -> { if (binding == c) failed("Shizuku bind failed: " + e); });
             }
         });
+        return true;
     }
 
-    private void detach(boolean remove) {
+    private void detach() {
         work.removeCallbacks(timeout);
         ServiceConnection old = binding;
-        IBinder oldServer = server;
         remote = null;
         binding = null;
-        owned = false;
         if (old == null) return;
         main.post(() -> {
             if (!Shizuku.pingBinder()) return;
             try {
                 // false unregisters the SDK callback object; true alone only removes the server record.
                 Shizuku.unbindUserService(args, old, false);
-                if (remove && Objects.equals(oldServer, Shizuku.getBinder()))
-                    Shizuku.unbindUserService(args, old, true);
+                Shizuku.unbindUserService(args, old, true);
             } catch (RuntimeException e) { Log.w(TAG, "UserService cleanup deferred", e); }
         });
     }
@@ -419,11 +396,11 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
         if (!supportedPhone(context)) return;
         work.removeCallbacks(retry);
         try {
-            IBinder now = Shizuku.getBinder();
-            if (now != null && !now.pingBinder()) now = null;
-            if (!Objects.equals(now, server)) { serverChanged(); return; }
             if (accessResult != null) {
-                if (remote == null) { attach(); return; }
+                if (remote == null) {
+                    if (!attach()) completeSystemAccess(0);
+                    return;
+                }
                 try {
                     completeSystemAccess(remote.enableSystemAccess());
                 } catch (Exception e) {
@@ -435,55 +412,59 @@ public final class Cv10RefreshLease implements DisplayManager.DisplayListener {
             String manual = prefs.getString(MANUAL, "");
             if (!manual.isEmpty()) { refreshManual(manual); return; }
             boolean optedIn = prefs.getBoolean(ENABLED, false);
-            boolean displaysReady = connected && optedIn && eligibleDisplays();
-            if (!displaysReady) suppressed = false;
-            if (owned && remote != null && !remote.asBinder().pingBinder()) {
-                failed("UserService binder lost"); return;
-            }
-            if (owned && displaysReady) { observe(); return; }
-
-            // The shell service may already have restored the floor on death. No privileged RPC
-            // is needed to reconcile this case, including a previously absent (null) original.
-            if (pending() && !owned) {
+            boolean inSession = connected && optedIn;
+            if (inSession && sessionHandled) return;
+            boolean starting = inSession && eligibleDisplays();
+            if (pending()) {
                 String actual = read(), original = prefs.getString(ORIGINAL, null);
-                if (!target().equals(actual)) {
-                    if (displaysReady && !Objects.equals(actual, original)) suppressed = true;
+                if (!appliedRate().equals(actual) || Objects.equals(actual, original)) {
                     clearJournal();
                     status(Objects.equals(actual, original) ? "Journal reconciled: original already restored"
                             : "Journal reconciled: external setting retained");
+                    // A prior user change still wins if we just discovered it at this boundary.
+                    if (starting && !Objects.equals(actual, original)) {
+                        sessionHandled = true;
+                        return;
+                    }
+                } else {
+                    if (inSession && !starting) return;
+                    if (remote == null) {
+                        if (!attach()) {
+                            status("Previous refresh floor will be restored when Shizuku is available");
+                            if (starting) sessionHandled = true;
+                        }
+                        return;
+                    }
+                    if (!restore()) return;
                 }
             }
-            if (!pending() && (!displaysReady || suppressed)) {
-                detach(true);
-                if (connected && optedIn && !displaysReady) {
-                    status("Waiting for eligible CV10 displays"); retryAfter(2000);
+            if (!starting) return;
+            String before = read();
+            if (target().equals(before)) { sessionHandled = true; return; }
+            if (remote == null) {
+                if (!attach()) {
+                    sessionHandled = true;
+                    main.post(() -> Toast.makeText(context, R.string.cv10_refresh_start_needed, Toast.LENGTH_LONG).show());
                 }
                 return;
             }
-            if (remote == null) { attach(); return; }
-            if (pending() && !restore()) { failed("Refresh restore pending"); return; }
-            if (!displaysReady || suppressed) { detach(true); return; }
-            String before = read();
-            if (target().equals(before)) { suppressed = true; detach(true); return; }
-            if (!prefs.edit().putBoolean(PENDING, true).putString(ORIGINAL, before).commit()) {
-                failed("Could not commit refresh journal"); return;
+            sessionHandled = true;
+            if (recordOriginal(before)) {
+                owned = remote.persistRate(before, target()) && target().equals(read());
+                if (owned) status("Applied XR refresh floor; Android retains it until exit");
+                else Log.w(TAG, "Android rejected the XR refresh floor");
             }
-            owned = remote.acquireRate(before, lifetime,target());
-            if (owned) {
-                failures = 0;
-                nextAttach = 0;
-                status("Shizuku acquired requested refresh floor");
-            } else {
-                if (!Objects.equals(before, read())) suppressed = true;
-                failed("UserService did not acquire refresh floor");
-            }
-        } catch (Exception e) { failed("Refresh RPC unavailable; XR continues: " + e); }
+        } catch (Exception e) {
+            failed("Refresh RPC unavailable; XR continues: " + e);
+        } finally {
+            if (remote != null) detach();
+        }
     }
 
     private boolean restore() {
         if (!pending()) return true;
         try {
-            if (remote == null || !remote.restoreRate(prefs.getString(ORIGINAL, null),target())) return false;
+            if (remote == null || !remote.restoreRate(prefs.getString(ORIGINAL, null), appliedRate())) return false;
             clearJournal();
             Log.i(TAG, "Shizuku restored prior floor or retained external change");
             return true;

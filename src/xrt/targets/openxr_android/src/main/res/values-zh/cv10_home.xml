@@ -1,4 +1,9 @@
 <resources>
+    <string name="desk_audio">VR 音频输出</string>
+    <string name="desk_audio_default">系统默认</string>
+    <string name="desk_audio_headset">VR Glass 扬声器</string>
+    <string name="desk_audio_authorize">音频切换只在进入和退出 VR 时使用 Shizuku。</string>
+    <string name="desk_audio_restore">通过 Shizuku 恢复进入 VR 前的音频输出</string>
     <string name="desk_device">设备</string>
     <string name="desk_apps">应用</string>
     <string name="desk_settings">设置</string>
@@ -103,7 +108,7 @@
     <string name="desk_back_settings">‹  设置</string>
     <string name="desk_cable_update">原装线固件更新</string>
     <string name="desk_overlay_manual">请在系统设置的「特殊应用权限」中打开「显示在其他应用上层」。</string>
-    <string name="desk_rate_scope">会话高刷在退出 VR 时恢复原最低刷新率。持续保持会影响手机日常使用，直到手动恢复。</string>
+    <string name="desk_rate_scope">会话高刷只在进入和退出 VR 时使用 Shizuku。持续保持会影响手机日常使用，直到手动恢复。</string>
     <string name="desk_copy_package">复制完整包名</string>
     <string name="desk_app_details">系统应用信息</string>
 </resources>

@@ -114,6 +114,7 @@ class MonadoService : Service(), Watchdog.ShutdownListener {
     override fun onUnbind(intent: Intent?): Boolean {
         Log.d(TAG, "onUnbind")
         refreshLease.onUnbound()
+        binder.clearAudioClients()
         watchdog.onClientDisconnected()
         return true
     }

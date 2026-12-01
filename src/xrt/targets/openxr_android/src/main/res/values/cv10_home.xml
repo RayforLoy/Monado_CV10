@@ -1,4 +1,9 @@
 <resources>
+    <string name="desk_audio">VR audio output</string>
+    <string name="desk_audio_default">System default</string>
+    <string name="desk_audio_headset">VR Glass speakers</string>
+    <string name="desk_audio_authorize">Audio switching uses Shizuku at VR entry and exit.</string>
+    <string name="desk_audio_restore">Restore pre-VR audio output with Shizuku</string>
     <string name="desk_device">Device</string>
     <string name="desk_apps">Apps</string>
     <string name="desk_settings">Settings</string>
@@ -103,7 +108,7 @@
     <string name="desk_back_settings">‹  Settings</string>
     <string name="desk_cable_update">Original cable firmware</string>
     <string name="desk_overlay_manual">Open Settings → Apps → Special app access → Display over other apps.</string>
-    <string name="desk_rate_scope">Session boost restores the previous minimum when VR ends. Persistent boost also applies outside VR until you restore it.</string>
+    <string name="desk_rate_scope">Session boost uses Shizuku at VR entry and exit. Persistent boost also applies outside VR until you restore it.</string>
     <string name="desk_copy_package">Copy package name</string>
     <string name="desk_app_details">System app info</string>
 </resources>

@@ -14,6 +14,8 @@ import android.content.SharedPreferences;
 import android.os.ParcelFileDescriptor;
 import android.os.Binder;
 import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.RemoteException;
 import android.provider.Settings;
 import android.util.Log;
@@ -21,9 +23,13 @@ import android.view.Surface;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.freedesktop.monado.auxiliary.Cv10AudioRouting;
 import org.freedesktop.monado.auxiliary.Cv10IpdSettings;
 import org.freedesktop.monado.auxiliary.Cv10RenderSettings;
 import org.freedesktop.monado.auxiliary.Cv10PhonePadHost;
+import org.freedesktop.monado.auxiliary.Cv10VrRecording;
 import org.freedesktop.monado.auxiliary.MonadoView;
 
 /**
@@ -55,6 +61,13 @@ public class MonadoImpl extends IMonado.Stub {
 
     private final Runnable onAccepted;
     private final Cv10PhonePadHost phonePadHost;
+    private final Cv10AudioRouting audioRouting;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private record AudioClient(int uid, IBinder lifetime) {}
+    private final Map<Integer, AudioClient> audioClients = new LinkedHashMap<>();
+    private final Runnable audioPoll = this::pollAudioClients;
+    private int audioUid = -1;
+    private boolean closed;
     private final SharedPreferences cv10Optics;
     private final SharedPreferences.OnSharedPreferenceChangeListener cv10OpticsListener =
             (preferences, key) -> {
@@ -71,6 +84,7 @@ public class MonadoImpl extends IMonado.Stub {
         this.onAccepted = onAccepted;
         this.phonePadHost = phonePadHost;
         this.context = context.getApplicationContext();
+        audioRouting = Cv10AudioRouting.get(this.context);
         cv10Optics = Cv10IpdSettings.preferences(this.context);
         cv10Optics.registerOnSharedPreferenceChangeListener(cv10OpticsListener);
         nativeSetCv10IpdMm(Cv10IpdSettings.readOverride(cv10Optics));
@@ -85,6 +99,10 @@ public class MonadoImpl extends IMonado.Stub {
 
     @Override
     public void connect(@NonNull ParcelFileDescriptor parcelFileDescriptor) throws RemoteException {
+        connectClient(parcelFileDescriptor, null);
+    }
+
+    private void connectClient(ParcelFileDescriptor parcelFileDescriptor, IBinder lifetime) {
         int fd = parcelFileDescriptor.getFd();
         Log.i(TAG, "connect: given fd " + fd);
         if (nativeAddClient(fd) != 0) {
@@ -100,6 +118,13 @@ public class MonadoImpl extends IMonado.Stub {
         } else {
             Log.i(TAG, "connect: fd ownership transferred");
             onAccepted.run();
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            main.post(() -> {
+                if (closed) return;
+                audioClients.put(pid, new AudioClient(uid, lifetime));
+                main.removeCallbacks(audioPoll);
+                pollAudioClients();
+            });
             try {
                 parcelFileDescriptor.close();
             } catch (IOException e) {
@@ -110,13 +135,39 @@ public class MonadoImpl extends IMonado.Stub {
 
     @Override
     public ICv10PhonePad connectWithPhonePad(ParcelFileDescriptor fd, IBinder clientLife) throws RemoteException {
-        connect(fd);
+        connectClient(fd, clientLife);
         if (!org.freedesktop.monado.auxiliary.Cv10ControllerRoles.enabled(context)) return null;
         int pid = Binder.getCallingPid();
         return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> nativePrimarySession(pid));
     }
 
     private static native boolean nativePrimarySession(int pid);
+
+    private void pollAudioClients() {
+        audioClients.values().removeIf(client -> client.lifetime() != null && !client.lifetime().isBinderAlive());
+        int next = -1;
+        for (Map.Entry<Integer, AudioClient> entry : audioClients.entrySet()) {
+            if (nativePrimarySession(entry.getKey())) {
+                next = entry.getValue().uid();
+                break;
+            }
+        }
+        updateAudioClient(next);
+        if (!audioClients.isEmpty()) main.postDelayed(audioPoll, 200);
+    }
+
+    private void updateAudioClient(int uid) {
+        if (audioUid == uid) return;
+        audioUid = uid;
+        audioRouting.setSession(uid);
+        Cv10VrRecording.activeClient(context, uid);
+    }
+
+    void clearAudioClients() {
+        main.removeCallbacks(audioPoll);
+        audioClients.clear();
+        updateAudioClient(-1);
+    }
 
     @Override
     public void passAppSurface(Surface surface) {
@@ -137,6 +188,8 @@ public class MonadoImpl extends IMonado.Stub {
 
     public void shutdown() {
         Log.i(TAG, "shutdown");
+        closed = true;
+        clearAudioClients();
         cv10Optics.unregisterOnSharedPreferenceChangeListener(cv10OpticsListener);
         nativeShutdownServer();
     }

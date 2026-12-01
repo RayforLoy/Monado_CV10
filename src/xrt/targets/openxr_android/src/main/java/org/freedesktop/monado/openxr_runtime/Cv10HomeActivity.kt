@@ -26,6 +26,7 @@ import org.freedesktop.monado.auxiliary.MonadoView
 import org.freedesktop.monado.auxiliary.Cv10DisplayPortDiagnostics
 import org.freedesktop.monado.auxiliary.Cv10RefreshLease
 import org.freedesktop.monado.auxiliary.Cv10VrRecording
+import org.freedesktop.monado.auxiliary.Cv10AudioRouting
 import java.text.NumberFormat
 import java.util.concurrent.Executors
 import javax.inject.Inject
@@ -50,7 +51,12 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     }
     private val worker = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
-    private val refreshDevice = Runnable { if (isResumed && section == DEVICE) device() }
+    private val refreshDevice = Runnable {
+        if (isResumed) {
+            if (section == DEVICE) device()
+            refreshCompatibility()
+        }
+    }
     private val recordingChanged = Runnable { notifyDevice() }
     private var brokerSlow = false
     private val brokerDeadline = Runnable { brokerSlow = querying; notifyDevice() }
@@ -64,6 +70,11 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private var displayedStatus = ""
     private var promptedGlass: Int? = null
     private var authorizingServices = false
+    private var compatibilityContent: LinearLayout? = null
+    private var displayedCompatibility: Cv10Compatibility.Report? = null
+    private var dpSourceAdvertised = false
+    private var dpSourceRead = false
+    private var dpSourceReading = false
     private val dm by lazy { getSystemService(DisplayManager::class.java) }
     private val usb by lazy { getSystemService(UsbManager::class.java) }
     private val refreshUi by lazy { Cv10RatePage(this) { displayedStatus = ""; if (isResumed) notifyDevice() } }
@@ -81,6 +92,10 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         if (sub == S.desk_refresh) {
             section = DEVICE
             sub = 0
+        }
+        if (state == null && Cv10Compatibility.claimFirstLaunch(this)) {
+            section = SETTINGS
+            sub = S.cv10_compat_title
         }
         promptedGlass = state?.takeIf { it.containsKey("prompted_glass") }?.getInt("prompted_glass")
         val wide = resources.configuration.screenWidthDp >= 600
@@ -133,6 +148,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         }
         androidx.core.content.ContextCompat.registerReceiver(this, changes, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         Cv10RefreshLease.recoverFromHome(this)
+        Cv10AudioRouting.get(this).recoverAfterExit()
         refreshUi.resume()
         queryBroker(); render()
     }
@@ -268,12 +284,16 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         val volumeKeys = volumeKeyServiceEnabled()
         val refresh = refreshUi.summary()
         val recordLabel = Cv10VrRecording.buttonLabel()
+        val headsetAudio = Cv10AudioRouting.prefersHeadset(this)
+        val audioAccess = Cv10AudioRouting.authorized()
+        val audioRestore = Cv10AudioRouting.get(this).restorePending()
         if (glass == null) promptedGlass = null
         if (isResumed && checked && active == packageName && glass != null && !allowed && promptedGlass != glass.deviceId) {
             promptedGlass = glass.deviceId
             Cv10UsbAccess.request(this,usb,glass)
         }
         val state = listOf(overlayAllowed,volumeKeys,refresh,authorizingServices,recordLabel,
+            headsetAudio,audioAccess,audioRestore,
             checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,output).joinToString("|")
         if (state == displayedStatus && page.childCount > 0) return
         displayedStatus = state
@@ -283,6 +303,13 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             button(getString(recordLabel)) { Cv10VrRecording.toggle(this, true) }.isEnabled = Cv10VrRecording.buttonEnabled()
             if (Cv10VrRecording.isWaiting()) line(getString(org.freedesktop.monado.auxiliary.R.string.cv10_video_waiting))
         }
+        val audioChoice = getString(if (headsetAudio) S.desk_audio_headset else S.desk_audio_default)
+        button(getString(S.desk_audio) + " · " + audioChoice) { selectAudioOutput() }
+        if (audioRestore) {
+            row(S.desk_audio_restore) {
+                refreshUi.runAuthorized { Cv10AudioRouting.get(this).recoverAfterExit() }
+            }
+        } else if (!audioAccess) line(getString(S.desk_audio_authorize))
         deviceCards = LinearLayout(this).apply { orientation = if (resources.configuration.screenWidthDp >= 720) 0 else 1 }
         page.addView(deviceCards)
         when {
@@ -332,6 +359,20 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     internal fun displaySettings() {
         try { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
         catch (_: ActivityNotFoundException) { message(getString(S.desk_displayhelp)) }
+    }
+    private fun selectAudioOutput() {
+        val headset = Cv10AudioRouting.prefersHeadset(this)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(S.desk_audio)
+            .setSingleChoiceItems(arrayOf(getString(S.desk_audio_default), getString(S.desk_audio_headset)),
+                if (headset) 1 else 0) { dialog, index ->
+                dialog.dismiss()
+                Cv10AudioRouting.setHeadset(this, index == 1)
+                notifyDevice()
+                if (!Cv10AudioRouting.authorized()) refreshUi.runAuthorized(::notifyDevice)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
     private fun child(id: Int) { sub=id; render() }
     private fun showGlassesBrightness() {
@@ -397,12 +438,54 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         actions.onCreateOptionsMenu(menuInflater,menu)
         menu.findItem(id)?.let { actions.onOptionsItemSelected(this,it) }
     }
+
+    private fun readDpSource() {
+        if (dpSourceReading) return
+        dpSourceReading = true
+        Cv10DisplayPortDiagnostics.inspectSourceCapability { advertised ->
+            dpSourceReading = false
+            dpSourceRead = true
+            dpSourceAdvertised = advertised
+            if (!isDestroyed && isResumed) refreshCompatibility()
+        }
+    }
+
+    private fun refreshCompatibility() {
+        val content = compatibilityContent ?: return
+        val report = Cv10Compatibility.inspect(
+            this, dpSourceAdvertised, checked, installed(BROKER) || installed("org.khronos.openxr.system_runtime_broker"),
+            active
+        )
+        if (report == displayedCompatibility) return
+        displayedCompatibility = report
+        content.removeAllViews()
+        line(getString(report.summary), content)
+        for (check in report.checks) {
+            content.addView(TextView(this).apply {
+                text = getString(check.title) + " · " + getString(check.status.label)
+                textSize = 16f
+                setTypeface(typeface, 1)
+                setPadding(0, dp(14), 0, 0)
+                androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+            })
+            line(check.detail, content)
+            if (check.title == S.cv10_compat_usb && report.canAuthorizeUsb) {
+                button(getString(S.desk_usb), content) {
+                    Cv10UsbAccess.find(usb)?.let { Cv10UsbAccess.request(this, usb, it) }
+                }
+            }
+        }
+    }
+
     private fun render() {
+        compatibilityContent = null
+        displayedCompatibility = null
         if (section == DEVICE) { device(); return }
         displayedStatus = ""
         page.removeAllViews()
         if (sub != 0) row(when (sub) {
             S.cv10_pose_settings -> S.cv10_pose_back
+            S.cv10_compat_title -> S.desk_diagnostics
             else -> S.desk_back_settings
         }) { backToGroup() }
         heading(if (sub != 0) sub else if (section==APPS) S.desk_apps else S.desk_settings)
@@ -478,7 +561,21 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 row(S.qr) { action(R.id.qrscan) }
             }
             S.desk_diagnostics -> {
+                row(S.cv10_compat_title) { child(S.cv10_compat_title) }
                 button("DisplayPort") { Cv10DisplayPortDiagnostics.showStatus(this) }
+            }
+            S.cv10_compat_title -> {
+                button(getString(S.cv10_compat_recheck)) {
+                    readDpSource()
+                    queryBroker()
+                    refreshCompatibility()
+                }
+                compatibilityContent = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    page.addView(this)
+                }
+                if (!dpSourceRead) readDpSource()
+                refreshCompatibility()
             }
             S.desk_about -> {
                 line(getString(S.desk_current)+" · "+BuildConfig.VERSION_NAME)
@@ -491,6 +588,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private fun backToGroup() {
         child(when (sub) {
             S.cv10_pose_settings -> S.desk_input
+            S.cv10_compat_title -> S.desk_diagnostics
             else -> 0
         })
     }
