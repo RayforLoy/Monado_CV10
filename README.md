@@ -4,7 +4,9 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
-**v0.1.4-rc.10** 发布 ARM64 完整版，内置手机、CF20、原厂 6DoF 左右手模型和定位资源。包名仍为 `org.cv10.monado.out_of_process.launcher_preview`，版本代码为 113，可覆盖同签名的预览版。[ARM64 完整版与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.10) · [Fold7 换机交接](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/fold7-rc10-handoff-20261201.md)
+**v0.1.4-rc.11** 发布 ARM64 完整版，内置手机、CF20、原厂 6DoF 左右手模型和定位资源。预览包名为 `org.cv10.monado.out_of_process.launcher_preview`，版本代码为 114，可覆盖同签名的预览版。[ARM64 完整版与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.11) · [安卓连接配置教程](https://rayforloy.github.io/HUAWEI_CV10_EVO/)
+
+rc.11 修复冷启动时音频会话查询占住 Android 主线程，导致合成器等待外显窗口超时的问题。IPC 锁忙时将音频状态查询延后。Fold7 使用同一修复预览，经原厂线先接眼镜，再冷启动未经修改的 `hello_xr`。左镜片首次拍到蓝色方块，3200×1600 @ 90 Hz 模式下实呈约 89.95 帧/秒。[rc.10 功能实测与构建](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/fold7-rc10-handoff-20261201.md)
 
 全新安装后首次打开 Monado CV10 会进入兼容性检查。之后可从「设置 → 诊断 → CV10 兼容性检查」手动打开，覆盖更新照常进入首页。检查涵盖 Android 与 ARM ABI、Vulkan、USB 及访问权限、DP 视频、外显时序和 OpenXR Runtime Broker。已识别 USB 而外显未就绪时，检查支持视频的 USB-C 线、扩展坞输出口和系统外显模式。系统缺少 DP 能力证据时显示「待验证」。
 
