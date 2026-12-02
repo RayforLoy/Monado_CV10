@@ -543,6 +543,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             S.desk_display -> {
                 row(S.cv10_glasses_brightness) { showGlassesBrightness() }
                 row(S.cv10_ipd_title) { action(R.id.cv10_ipd) }
+                row(S.cv10_eye_title) { startActivity(Intent(this, Cv10EyeCalibrationActivity::class.java)) }
                 row(S.cv10_render_title) { action(R.id.cv10_render_quality) }
             }
             S.desk_input -> {

@@ -14,6 +14,8 @@ rc.11 修复冷启动时音频会话查询占住 Android 主线程，导致合�
 
 黑屏时，若 CV10 仍被 Android 识别，可在「设备」首页点「重启 CV10 外显」。此操作通过无线调试启动的 Shizuku 请求外显短暂关闭，再交回 Android 的电源控制。Fold7 已确认外显电源状态从 `ON` 到 `OFF` 再到 `ON`，活动时序恢复为 `3200×1600 @ 90 Hz`。实际镜片画面和 DP 链路训练需要独立验证。
 
+「设置 → 显示」内的「OpenXR 渲染瞳距」沿用原先保存的 55–80 mm 数值，只调整 OpenXR 双眼视图的虚拟间距。「软件眼点校准」独立调整运行时合成时的镜片畸变取样。默认使用华为预设。连接 CV10 后打开「编辑控制点」，选用 3×3 或 5×5 网格，选点后在手机下半屏拖动，双眼棋盘格会即时更新。右眼横向镜像，纵向同向。「保存并应用」保留校准，「导入」和「导出」使用与 CV10 投屏器兼容的 `.cv10` 文件。退出全部 XR 应用并等待 Monado 的运行时通知关闭，再重新打开 XR 应用以加载新配置。
+
 点击「录制头显」并按 Android 提示授权，录制会保存眼镜双目画面和当前 OpenXR 应用允许捕获的播放音频。MP4 保存在 `Movies/Monado CV10`。[Android 播放捕获说明](https://developer.android.com/media/platform/av-capture)
 
 **v0.1.4-rc.9** 的 ARM64 预览包沿用 `org.cv10.monado.out_of_process.launcher_preview` 和既有签名。设备首页显示 CV10 协商输出，并集中提供头显录屏和系统服务。使用手机手柄时可长按菜单开始或停止录制，文件保存到相册的 `Movies/Monado CV10`。普通手机手柄申请 Android 竖屏，Xbox 界面申请横屏。CF20 和手机的激光俯仰角可在「设置 → 手柄与输入」分别调整。[rc.9 安装包、配套工具与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.9)
@@ -168,7 +170,7 @@ Fold7 的 CV10 IMU 通过 ADB 回环将实时样本送到隔离的 Android 16 �
 
 CV10 驱动使用 P40 Pro+ 原厂运行时实测的双眼投影参数。每眼水平和垂直投影视场均为 95°。左右眼的 RGB 径向畸变分别应用，并保留实测的逐眼光心偏移。用 P40 Pro+ 上原厂运行时提交给 GPU 的 2,178 个网格顶点核对，Monado 的归一化 UV 单轴最大误差约为 0.0000092。95° 是运行时投影参数，镜片实际可见范围仍需单独测量。[采集、对照和 Fold7 验证](history/fold7-oem-optics.md)
 
-在 **更多选项 → CV10 软件瞳距** 可将 OpenXR 的左右眼位间距设为 55–80 毫米，默认 63 毫米。其中 72–80 毫米超出华为公布的镜片瞳距自适应范围。Fold7 上在同一个 OpenXR 会话内调节并恢复默认后，`xrLocateViews` 实测为 63.000 → 68.000 → 63.000 毫米。[眼位实测](history/fold7-oem-optics.md#fold7-软件瞳距) · [华为 VR Glass 瞳距规格](https://consumer.huawei.com/cn/support/content/zh-cn00776800/)
+在 **设置 → 显示 → OpenXR 渲染瞳距** 可将 OpenXR 的左右眼位间距设为 55–80 毫米，新安装默认 71 毫米。其中 72–80 毫米超出华为公布的镜片瞳距自适应范围。早期 Fold7 版本在同一个 OpenXR 会话内按 63 → 68 → 63 毫米调节时，`xrLocateViews` 实测为 63.000 → 68.000 → 63.000 毫米。[眼位实测](history/fold7-oem-optics.md#fold7-软件瞳距) · [华为 VR Glass 瞳距规格](https://consumer.huawei.com/cn/support/content/zh-cn00776800/)
 
 ## 渲染质量
 

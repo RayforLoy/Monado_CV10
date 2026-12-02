@@ -93,6 +93,11 @@
             android:name=".Cv10LauncherActivity"
             android:exported="false" />
         <activity
+            android:name=".Cv10EyeCalibrationActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Cv10HomeTheme" />
+        <activity
             android:name=".Cv10ControllerActivity"
             android:exported="false" />
         <activity

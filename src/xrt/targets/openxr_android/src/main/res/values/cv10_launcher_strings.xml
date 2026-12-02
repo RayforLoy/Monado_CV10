@@ -13,9 +13,9 @@
     <string name="cv10_phone_unavailable">Phone control needs overlay permission and a rotation sensor.</string>
     <string name="cv10_app_launcher_title">Apps</string>
     <string name="cv10_controller_title">CV10 Bluetooth controller</string>
-    <string name="cv10_ipd_title">CV10 software IPD</string>
+    <string name="cv10_ipd_title">OpenXR rendering IPD</string>
     <string name="cv10_ipd_value">%1$d mm</string>
-    <string name="cv10_ipd_description">Adjusts the separation between the two OpenXR views.</string>
+    <string name="cv10_ipd_description">Sets the distance between the two virtual eyes reported to OpenXR. To correct where the image lands in the lenses, use Software eye-point calibration.</string>
     <string name="cv10_ipd_reset">Restore default</string>
     <string name="cv10_open_spatial_launcher">Open 3D launcher</string>
     <string name="cv10_background_restricted">Background restrictions may freeze 3D app switching. Open app settings</string>

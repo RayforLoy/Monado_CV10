@@ -1,0 +1,19 @@
+<resources>
+    <string name="cv10_eye_title">Software eye-point calibration</string>
+    <string name="cv10_eye_help">Use the factory optics or a saved control-point profile. Close your XR apps and wait for the runtime notification to clear before reopening them.</string>
+    <string name="cv10_eye_factory">Use factory optics</string>
+    <string name="cv10_eye_saved">Use saved profile</string>
+    <string name="cv10_eye_editor">Edit control points</string>
+    <string name="cv10_eye_import">Import .cv10 profile</string>
+    <string name="cv10_eye_export">Export .cv10 profile</string>
+    <string name="cv10_eye_save">Save and apply</string>
+    <string name="cv10_eye_undo">Undo</string>
+    <string name="cv10_eye_editor_hint">Select a point. The chart uses mirrored horizontal movement for the right eye.</string>
+    <string name="cv10_eye_pad">Drag here to move the selected point</string>
+    <string name="cv10_eye_point_index">Row %1$d, column %2$d</string>
+    <string name="cv10_eye_point_readout">Row %1$d, column %2$d · X %3$.1f%% · Y %4$.1f%%</string>
+    <string name="cv10_eye_reenter">Close your XR apps and wait for the runtime notification to clear, then reopen an XR app.</string>
+    <string name="cv10_eye_connect">Connect CV10 to preview the chart.</string>
+    <string name="cv10_eye_invalid">Could not read a valid .cv10 calibration profile.</string>
+    <string name="cv10_eye_file_error">Could not write the calibration profile.</string>
+</resources>

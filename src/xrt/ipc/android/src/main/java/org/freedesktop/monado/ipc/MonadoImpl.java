@@ -23,6 +23,7 @@ import android.view.Surface;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.freedesktop.monado.auxiliary.Cv10AudioRouting;
@@ -46,6 +47,8 @@ public class MonadoImpl extends IMonado.Stub {
 
     private static final String TAG = "MonadoImpl";
     private static final int PRIMARY_SESSION_BUSY = -1;
+
+    public static native void fillCv10CalibrationPreview(int[] offsets, ByteBuffer vertices);
 
     static {
         // Load the shared library with the native parts of this class
