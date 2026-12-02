@@ -576,6 +576,7 @@ controller_worker(void *ptr)
 				if (clear_exception(env) || !reader) goto done;
 			}
 		}
+		// Java waits for the next BLE notification or its bounded settings refresh timeout.
 		int64_t timestamp = (*env)->CallLongMethod(env, reader, read, buffer, batch_times, batch_quats);
 		if (clear_exception(env)) {
 			break;
@@ -603,7 +604,6 @@ controller_worker(void *ptr)
 			update_report(d, 0, 0, NULL);
 		}
 		previous = current;
-		os_nanosleep((current > 0 ? 4 : 20) * U_TIME_1MS_IN_NS);
 	}
 	update_report(d, 0, 0, NULL);
 	(*env)->CallVoidMethod(env, reader, close);

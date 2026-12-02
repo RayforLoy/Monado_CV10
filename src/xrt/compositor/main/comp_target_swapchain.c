@@ -456,41 +456,32 @@ do_update_timings_google_display_timing(struct comp_target_swapchain *cts)
 		return;
 	}
 
-	uint32_t count = 0;
-	vk->vkGetPastPresentationTimingGOOGLE( //
-	    vk->device,                        //
-	    cts->swapchain.handle,             //
-	    &count,                            //
-	    NULL);                             //
-	if (count <= 0) {
-		return;
-	}
-
-	VkPastPresentationTimingGOOGLE *timings = U_TYPED_ARRAY_CALLOC(VkPastPresentationTimingGOOGLE, count);
-	vk->vkGetPastPresentationTimingGOOGLE( //
-	    vk->device,                        //
-	    cts->swapchain.handle,             //
-	    &count,                            //
-	    timings);                          //
-	int64_t now_ns = os_monotonic_get_ns();
-	for (uint32_t i = 0; i < count; i++) {
-		update_cv10_scanout_offset(cts, &timings[i], now_ns);
-		if (cts->base.c->is_cv10 && debug_get_bool_option_cv10_present_trace()) {
-			U_LOG_I("CV10_FEEDBACK id=%u desired=%" PRIu64 " actual=%" PRIu64 " earliest=%" PRIu64
-			        " margin=%" PRIu64 " now=%" PRIi64,
-			        timings[i].presentID, timings[i].desiredPresentTime, timings[i].actualPresentTime,
-			        timings[i].earliestPresentTime, timings[i].presentMargin, now_ns);
+	// Read into caller storage in one query. The driver only returns each record once.
+	VkPastPresentationTimingGOOGLE timings[16];
+	VkResult ret;
+	do {
+		uint32_t count = ARRAY_SIZE(timings);
+		ret = vk->vkGetPastPresentationTimingGOOGLE(vk->device, cts->swapchain.handle, &count, timings);
+		if ((ret != VK_SUCCESS && ret != VK_INCOMPLETE) || count == 0) {
+			return;
 		}
-		u_pc_info(cts->upc,                       //
-		          timings[i].presentID,           //
-		          timings[i].desiredPresentTime,  //
-		          timings[i].actualPresentTime,   //
-		          timings[i].earliestPresentTime, //
-		          timings[i].presentMargin,       //
-		          now_ns);                        //
-	}
 
-	free(timings);
+		const int64_t now_ns = os_monotonic_get_ns();
+		const bool trace = cts->base.c->is_cv10 && debug_get_bool_option_cv10_present_trace();
+		for (uint32_t i = 0; i < count; i++) {
+			const VkPastPresentationTimingGOOGLE *timing = &timings[i];
+			update_cv10_scanout_offset(cts, timing, now_ns);
+			if (trace) {
+				U_LOG_I("CV10_FEEDBACK id=%u desired=%" PRIu64 " actual=%" PRIu64 " earliest=%" PRIu64
+				        " margin=%" PRIu64 " now=%" PRIi64,
+				        timing->presentID, timing->desiredPresentTime, timing->actualPresentTime,
+				        timing->earliestPresentTime, timing->presentMargin, now_ns);
+			}
+
+			u_pc_info(cts->upc, timing->presentID, timing->desiredPresentTime, timing->actualPresentTime,
+			          timing->earliestPresentTime, timing->presentMargin, now_ns);
+		}
+	} while (ret == VK_INCOMPLETE);
 }
 
 static void

@@ -737,9 +737,9 @@ public:
 			                    warped_frames, unwarped_frames);
 		}
 		state.set_ready(false);
-		if (capture_cv10_optics && copied_frames != 0) {
-			__android_log_print(ANDROID_LOG_DEBUG, tag, "Pocket XR optical capture: %u copied, %u reused",
-			                    copied_frames, reused_frames);
+		if (copied_frames != 0) {
+			__android_log_print(ANDROID_LOG_DEBUG, tag, "Pocket XR %s capture: %u copied, %u reused",
+			                    capture_cv10_optics ? "optical" : "stereo", copied_frames, reused_frames);
 		}
 		if (using_android_stream) {
 			__android_log_print(ANDROID_LOG_INFO, tag, "CV10_STREAM submitted %u new, %u reused, %u copied",
@@ -1340,6 +1340,7 @@ private:
 				XrSessionBeginInfo begin_info{XR_TYPE_SESSION_BEGIN_INFO};
 				begin_info.primaryViewConfigurationType = view_configuration;
 				check(xrBeginSession(session, &begin_info), "xrBeginSession");
+				submitted_capture_timestamp = 0;
 				running = true;
 				break;
 			}
@@ -1435,11 +1436,6 @@ private:
 		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
 			throw std::runtime_error("OpenXR swapchain framebuffer is incomplete");
 		}
-		if (capture_cv10_optics) {
-			// Every submitted rectangle below is fully overwritten, so skip reloading old tile contents.
-			constexpr GLenum color_attachment = GL_COLOR_ATTACHMENT0;
-			glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &color_attachment);
-		}
 	}
 
 	void
@@ -1456,6 +1452,9 @@ private:
 	draw_capture()
 	{
 		bind_image();
+		// Each submitted rectangle is fully overwritten. Old contents need not be loaded into tiles.
+		constexpr GLenum color_attachment = GL_COLOR_ATTACHMENT0;
+		glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &color_attachment);
 		if (projection_count == 4) {
 			for (uint32_t i = 0; i < projection_count; ++i) {
 				const auto &rect = projection_rects[i];
@@ -1469,6 +1468,23 @@ private:
 			glDrawArrays(GL_TRIANGLES, 0, 3);
 		}
 		release_image();
+	}
+
+	void
+	submit_capture_image(jlong timestamp)
+	{
+		// xrEndFrame references the last released image. Layers and poses can still change on a repeat.
+		if (timestamp == submitted_capture_timestamp) {
+			++reused_frames;
+			return;
+		}
+		if (using_android_stream) {
+			++streamed_frames;
+		} else {
+			draw_capture();
+			++copied_frames;
+		}
+		submitted_capture_timestamp = timestamp;
 	}
 
 	void
@@ -1702,18 +1718,7 @@ private:
 		if (capture_timestamp != 0) {
 			if (capture_cv10_optics) {
 				if (locate_projection_views(frame.predictedDisplayTime, projection_views)) {
-					// OpenXR uses the last released image until a new capture reaches the swapchain.
-					if (capture_timestamp != submitted_capture_timestamp) {
-						if (using_android_stream) {
-							++streamed_frames;
-						} else {
-							draw_capture();
-							++copied_frames;
-						}
-						submitted_capture_timestamp = capture_timestamp;
-					} else {
-						++reused_frames;
-					}
+					submit_capture_image(capture_timestamp);
 					projection.space = view_space;
 					if (convert_from_monotonic != nullptr) {
 						if (set_late_projection(frame.predictedDisplayTime, capture_timestamp, projection_views)) {
@@ -1734,7 +1739,7 @@ private:
 					update_anchor(frame.predictedDisplayTime, pocket_distance);
 				}
 				if (!capture_world_anchored || anchor_valid) {
-					draw_capture();
+					submit_capture_image(capture_timestamp);
 					// The capture is either Pocket XR's stereo canvas or a side-by-side PC video.
 					constexpr int32_t eye_width = pocket_width / 2;
 					const XrPosef view_pose = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -pocket_distance}};

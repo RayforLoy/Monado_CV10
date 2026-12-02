@@ -2,6 +2,7 @@
 package org.freedesktop.monado.openxr_runtime;
 
 import java.util.ArrayDeque;
+import java.util.concurrent.TimeUnit;
 
 /** Preserves every orientation when the BLE connection delivers several reports together. */
 final class Cv10Cf20PoseQueue {
@@ -10,10 +11,13 @@ final class Cv10Cf20PoseQueue {
     static final long PERIOD_NS = 10_000_000L;
     static final long MAX_DELAY_NS = 2 * PERIOD_NS;
     static final long MAX_GAP_NS = 50_000_000L;
+    // Phone buttons and settings can change without a BLE notification. Bound their refresh and teardown.
+    private static final long MAX_WAIT_NS = 20_000_000L;
 
     private final ArrayDeque<Pose> pending = new ArrayDeque<>(CAPACITY);
     private Cv10ControllerLink.Sample latest;
     private long previousPoseNs;
+    private boolean changed;
 
     private record Pose(long time, Cv10ControllerReport report) {}
 
@@ -34,10 +38,22 @@ final class Cv10Cf20PoseQueue {
             pending.addLast(new Pose(previousPoseNs, sample.report));
         }
         latest = sample;
+        changed = true;
+        notifyAll();
     }
 
     /** Index zero carries the count, index one carries the newest pose's reconstructed time. */
-    synchronized Cv10ControllerLink.Sample drain(long[] times, float[] quaternions) {
+    synchronized Cv10ControllerLink.Sample awaitAndDrain(long[] times, float[] quaternions)
+            throws InterruptedException {
+        if (!changed) {
+            long deadline = System.nanoTime() + MAX_WAIT_NS;
+            long remaining = MAX_WAIT_NS;
+            while (!changed && remaining > 0) {
+                TimeUnit.NANOSECONDS.timedWait(this, remaining);
+                remaining = deadline - System.nanoTime();
+            }
+        }
+        changed = false;
         times[0] = pending.size();
         times[1] = previousPoseNs;
         int i = 0;
@@ -58,5 +74,7 @@ final class Cv10Cf20PoseQueue {
         pending.clear();
         latest = null;
         previousPoseNs = 0;
+        changed = true;
+        notifyAll();
     }
 }
