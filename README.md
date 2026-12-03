@@ -4,7 +4,9 @@ HUAWEI VR Glass CV10 的 Android OpenXR 运行时。包名为 `org.cv10.monado.o
 
 ## 安装
 
-**v0.1.4-rc.12** 发布 ARM64 完整版，内置手机、CF20、原厂 6DoF 左右手模型和定位资源。预览包名为 `org.cv10.monado.out_of_process.launcher_preview`，版本代码为 115，可覆盖同签名的预览版。[ARM64 完整版与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.12) · [安卓连接配置教程](https://rayforloy.github.io/HUAWEI_CV10_EVO/)
+**v0.1.4-rc.14** 发布 ARM64 完整版，内置手机、CF20、原厂 6DoF 左右手模型和定位资源。预览包名为 `org.cv10.monado.out_of_process.launcher_preview`，版本代码为 117，可覆盖同签名的预览版。[ARM64 完整版与 SHA-256](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.14) · [安卓连接配置教程](https://rayforloy.github.io/HUAWEI_CV10_EVO/)
+
+rc.14 在 Pocket XR 兼容桥接中复用未变化的捕获图像，每帧仍更新姿态并提交图层。合成器减少 Vulkan 呈现时序查询和同步开销，CF20 由蓝牙报告唤醒处理线程，手机手柄减少重复的姿态坐标换算。帧率、延迟和功耗收益仍待同机复测。[静态性能审查与复测条件](history/cv10-static-performance-review.md)
 
 rc.11 修复冷启动时音频会话查询占住 Android 主线程，导致合成器等待外显窗口超时的问题。IPC 锁忙时将音频状态查询延后。Fold7 使用同一修复预览，经原厂线先接眼镜，再冷启动未经修改的 `hello_xr`。左镜片首次拍到蓝色方块，3200×1600 @ 90 Hz 模式下实呈约 89.95 帧/秒。[rc.10 功能实测与构建](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/fold7-rc10-handoff-20261201.md)
 
@@ -12,7 +14,7 @@ rc.11 修复冷启动时音频会话查询占住 Android 主线程，导致合�
 
 首页「VR 音频输出」默认优先「CV10 USB 扬声器」，也可选「系统默认」，于下次进入 VR 时生效。「CV10 USB 扬声器」通过 Shizuku 选择眼镜的 USB 音频端点，进入 VR 后 USB 音频晚到或重连时也可接管，退出后恢复进入前的媒体路由偏好。该选项会影响同时播放的媒体。「系统默认」把媒体选路交给 Android。Fold7 在系统经 HDMI 输出时曾出现破音，同一段媒体改走 CV10 USB 后声音正常。
 
-黑屏时，若 CV10 仍被 Android 识别，可在「设备」首页点「重启 CV10 外显」。此操作通过无线调试启动的 Shizuku 请求外显短暂关闭，再交回 Android 的电源控制。Fold7 已确认外显电源状态从 `ON` 到 `OFF` 再到 `ON`，活动时序恢复为 `3200×1600 @ 90 Hz`。实际镜片画面和 DP 链路训练需要独立验证。
+黑屏时，若 Android 仍识别 CV10，可打开「设置 → 实验室 → 尝试恢复 CV10 黑屏」。它通过眼镜 USB 控制口发关屏，等待 Android 检测到原外显移除，然后请求开屏。等待超时也会补发开屏。每次手动触发只执行一轮，需要眼镜 USB 授权。结果显示的是 Android 外显枚举和眼镜应答，镜片是否出画需实际查看。「复位 Android 外显电源（Shizuku）」在同一页提供系统级电源对照。Fold7 以前测得系统电源状态 `ON→OFF→ON`，镜片黑屏仍曾需要重插眼镜端恢复。[持续黑屏排查与取证](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/cv10-persistent-blackout-recovery.md)
 
 「设置 → 显示」内的「OpenXR 渲染瞳距」沿用原先保存的 55–80 mm 数值，只调整 OpenXR 双眼视图的虚拟间距。「软件眼点校准」独立调整运行时合成时的镜片畸变取样。默认使用华为预设。连接 CV10 后打开「编辑控制点」，选用 3×3 或 5×5 网格，选点后在手机下半屏拖动，双眼棋盘格会即时更新。右眼横向镜像，纵向同向。「保存并应用」保留校准，「导入」和「导出」使用与 CV10 投屏器兼容的 `.cv10` 文件。退出全部 XR 应用并等待 Monado 的运行时通知关闭，再重新打开 XR 应用以加载新配置。
 

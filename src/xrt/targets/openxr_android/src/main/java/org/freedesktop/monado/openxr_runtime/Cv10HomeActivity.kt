@@ -39,6 +39,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private lateinit var nav: NavigationBarView
     private val directLaunch = Cv10DirectLaunch(this)
     private val brightnessUsb = Cv10UsbLaunch(this) { message(getString(S.cv10_brightness_usb)) }
+    private val recoveryUsb = Cv10UsbLaunch(this) { message(getString(S.desk_recovery_unavailable)) }
     private var appsGeneration = 0
     private val appWorker = Executors.newSingleThreadExecutor()
     private val modelPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
@@ -54,6 +55,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private val refreshDevice = Runnable {
         if (isResumed) {
             if (section == DEVICE) device()
+            refreshLab()
             refreshCompatibility()
         }
     }
@@ -71,6 +73,8 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
     private var promptedGlass: Int? = null
     private var authorizingServices = false
     private var restartingDisplay = false
+    private var recoveringDisplay = false
+    private var recoveryResult: Int? = null
     private var compatibilityContent: LinearLayout? = null
     private var displayedCompatibility: Cv10Compatibility.Report? = null
     private var dpSourceAdvertised = false
@@ -167,6 +171,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         if (focus && isResumed) {
             directLaunch.onWindowFocused()
             brightnessUsb.onWindowFocused()
+            recoveryUsb.onWindowFocused()
             notifyDevice()
         }
     }
@@ -265,16 +270,62 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
 
     private fun restartCv10Display(displayId: Int) {
         refreshUi.runAuthorized {
-            if (isDestroyed || restartingDisplay) return@runAuthorized
+            if (isDestroyed || restartingDisplay || recoveringDisplay) return@runAuthorized
             restartingDisplay = true
-            notifyDevice()
+            refreshLab()
             Cv10RefreshLease.get(this).restartExternalDisplay(displayId) { result ->
                 restartingDisplay = false
                 if (isDestroyed) return@restartExternalDisplay
-                notifyDevice()
+                refreshLab()
                 val status = if (result == 1) S.desk_display_restarted else S.desk_display_restart_failed
-                android.widget.Toast.makeText(this, status, android.widget.Toast.LENGTH_LONG).show()
+                Toast.makeText(this, status, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private fun refreshLab() {
+        if (section == SETTINGS && sub == S.desk_lab) render()
+    }
+
+    private fun recoverCv10Display() {
+        if (isDestroyed || section != SETTINGS || sub != S.desk_lab || recoveringDisplay || restartingDisplay) return
+        if (recoveryUsb.isWaiting || recoveryUsb.requestIfMissing(::recoverCv10Display)) return
+        recoveringDisplay = true
+        recoveryResult = null
+        refreshLab()
+        worker.execute {
+            val result = Cv10PanelWake.recoverDisplay(applicationContext)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                recoveringDisplay = false
+                recoveryResult = when (result) {
+                    Cv10PanelRecovery.Result.DISPLAY_RETURNED -> S.desk_recovery_returned
+                    Cv10PanelRecovery.Result.DISPLAY_MISSING -> S.desk_recovery_missing
+                    Cv10PanelRecovery.Result.NO_DISCONNECT -> S.desk_recovery_no_disconnect
+                    Cv10PanelRecovery.Result.ON_UNCONFIRMED -> S.desk_recovery_on_unconfirmed
+                    Cv10PanelRecovery.Result.BUSY -> S.desk_recovery_working
+                    else -> S.desk_recovery_unavailable
+                }
+                refreshLab()
+            }
+        }
+    }
+
+    private fun displayLab() {
+        val panel = MonadoView.findCv10(this)?.takeIf { it.displayId > 0 && MonadoView.hasCv10DisplayIdentity(it) }
+        val available = panel != null && Cv10UsbAccess.find(usb) != null
+        val busy = restartingDisplay || recoveringDisplay
+        line(getString(S.desk_recovery_summary))
+        button(getString(if (recoveringDisplay) S.desk_recovery_working else S.desk_recovery_start)) {
+            MaterialAlertDialogBuilder(this).setTitle(S.desk_recovery_start).setMessage(S.desk_recovery_confirm)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _,_ -> recoverCv10Display() }.show()
+        }.isEnabled = available && !busy
+        recoveryResult?.let { line(getString(it)) }
+        if (Cv10RefreshLease.supportedPhone(this)) {
+            val label = if (restartingDisplay) S.desk_display_restarting else S.desk_display_restart
+            button(getString(label)) { panel?.let { restartCv10Display(it.displayId) } }
+                .isEnabled = panel != null && !busy
         }
     }
 
@@ -308,19 +359,13 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             promptedGlass = glass.deviceId
             Cv10UsbAccess.request(this,usb,glass)
         }
-        val restartTarget = panel?.takeIf { it.displayId > 0 && MonadoView.hasCv10DisplayIdentity(it) }
-        val state = listOf(overlayAllowed,volumeKeys,refresh,authorizingServices,restartingDisplay,recordLabel,
+        val state = listOf(overlayAllowed,volumeKeys,refresh,authorizingServices,recordLabel,
             headsetAudio,audioAccess,audioRestore,
-            checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,restartTarget?.displayId,output).joinToString("|")
+            checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,output).joinToString("|")
         if (state == displayedStatus && page.childCount > 0) return
         displayedStatus = state
         page.removeAllViews(); heading(S.desk_device)
         line(getString(S.desk_panel) + " · " + output, page)
-        if (Cv10RefreshLease.supportedPhone(this)) {
-            val label = if (restartingDisplay) S.desk_display_restarting else S.desk_display_restart
-            button(getString(label)) { restartTarget?.let { restartCv10Display(it.displayId) } }
-                .isEnabled = restartTarget != null && !restartingDisplay
-        }
         if (Cv10VrRecording.supported()) {
             button(getString(recordLabel)) { Cv10VrRecording.toggle(this, true) }.isEnabled = Cv10VrRecording.buttonEnabled()
             if (Cv10VrRecording.isWaiting()) line(getString(org.freedesktop.monado.auxiliary.R.string.cv10_video_waiting))
@@ -539,7 +584,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             return
         }
         when (sub) {
-            0 -> listOf(S.desk_display,S.desk_input,S.desk_extensions,S.desk_diagnostics,S.desk_about).forEach { id -> row(id) { child(id) } }
+            0 -> listOf(S.desk_display,S.desk_input,S.desk_extensions,S.desk_diagnostics,S.desk_lab,S.desk_about).forEach { id -> row(id) { child(id) } }
             S.desk_display -> {
                 row(S.cv10_glasses_brightness) { showGlassesBrightness() }
                 row(S.cv10_ipd_title) { action(R.id.cv10_ipd) }
@@ -587,6 +632,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 row(S.cv10_compat_title) { child(S.cv10_compat_title) }
                 button("DisplayPort") { Cv10DisplayPortDiagnostics.showStatus(this) }
             }
+            S.desk_lab -> displayLab()
             S.cv10_compat_title -> {
                 button(getString(S.cv10_compat_recheck)) {
                     readDpSource()

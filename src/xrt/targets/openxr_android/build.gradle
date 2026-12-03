@@ -215,8 +215,8 @@ android {
         minSdkVersion project.sharedMinSdk
         targetSdkVersion project.sharedTargetSdk
 
-        versionCode = 116
-        versionName = '0.1.4-rc.13'
+        versionCode = 117
+        versionName = '0.1.4-rc.14'
 
         println versionName
         println versionCode
@@ -350,6 +350,7 @@ aboutLibraries {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
     implementation project(':src:xrt:auxiliary:cardboard')
     implementation project(':src:xrt:auxiliary')
     implementation project(':src:xrt:targets:android_common')
