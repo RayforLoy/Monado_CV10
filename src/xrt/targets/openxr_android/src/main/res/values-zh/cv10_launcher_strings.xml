@@ -9,7 +9,12 @@
     <string name="cv10_phone_saved">已保存</string>
     <string name="cv10_role_auto">双手柄 · CF20 右手，手机左手</string>
     <string name="cv10_role_phone">仅手机 · 右手</string>
+    <string name="cv10_role_phone_left">仅手机 · 左手</string>
     <string name="cv10_role_swap">左右互换 · CF20 左手，手机右手</string>
+    <string name="cv10_role_preview_auto">手机左手，CF20 右手</string>
+    <string name="cv10_role_preview_phone">仅手机，右手</string>
+    <string name="cv10_role_preview_phone_left">仅手机，左手</string>
+    <string name="cv10_role_preview_swap">手机右手，CF20 左手</string>
     <string name="cv10_phone_start">手机操控 OpenXR 应用</string>
     <string name="cv10_phone_active">已开启 OpenXR 手机手柄</string>
     <string name="cv10_phone_stop">停止手机手柄</string>

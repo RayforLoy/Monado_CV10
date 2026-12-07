@@ -40,7 +40,11 @@ public final class Cv10PhonePadLayout {
                 int[] values = new int[parts.length];
                 try {
                     for (int i = 0; i < values.length; i++) values[i] = Integer.parseInt(parts[i]);
-                    return fromWire(values);
+                    Cv10PhonePadLayout layout = fromWire(values);
+                    // The slot decides the hand; a stale hand flag in the stored
+                    // profile must not flip the layout to the opposite hand.
+                    layout.values[HAND] = right ? 1 : 0;
+                    return layout;
                 } catch (NumberFormatException e) {
                     // Fall back to the previous layout if the stored profile is malformed.
                 }

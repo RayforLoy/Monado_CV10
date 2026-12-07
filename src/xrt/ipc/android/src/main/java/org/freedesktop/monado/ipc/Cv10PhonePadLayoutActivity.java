@@ -32,7 +32,9 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
         super.onCreate(saved);
         leftLayout = draft(saved, "left", false);
         rightLayout = draft(saved, "right", true);
-        layout = saved == null || saved.getBoolean("right_selected", true) ? rightLayout : leftLayout;
+        layout = saved == null
+                ? (org.freedesktop.monado.auxiliary.Cv10ControllerRoles.phoneIsRight(this) ? rightLayout : leftLayout)
+                : saved.getBoolean("right_selected", true) ? rightLayout : leftLayout;
         editor = new Editor();
         setContentView(editor);
         immersive();
@@ -105,20 +107,27 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
         private int dp(int value) { return Cv10PhonePadSkin.dp(this, value); }
 
         private void tools() {
+            // List both hands explicitly; a toggle labelled with the current hand
+            // reads as if tapping it selects that hand, which is the opposite.
+            String left = getString(R.string.cv10_pad_left);
+            String right = getString(R.string.cv10_pad_right);
             String[] items = {getString(trying ? R.string.pad_edit : R.string.pad_try),
-                    getString(handLabel()),getString(R.string.cv10_pad_controls),
+                    (layout.right() ? "" : "\u2713 ") + left,
+                    (layout.right() ? "\u2713 " : "") + right,
+                    getString(R.string.cv10_pad_controls),
                     getString(R.string.cv10_pad_volume_keys),getString(R.string.cv10_pad_layout_reset),
                     getString(R.string.cv10_pad_layout_save),getString(android.R.string.cancel)};
             new AlertDialog.Builder(getContext()).setTitle(R.string.cv10_pad_layout_title)
                     .setItems(items,(dialog,index) -> {
                         switch (index) {
                         case 0: setTrying(!trying); break;
-                        case 1: switchHand(); setTrying(false); break;
-                        case 2: chooseControls(); break;
-                        case 3: chooseVolumeKey(); break;
-                        case 4: reset(); setTrying(false); break;
-                        case 5: leftLayout.save(getContext()); rightLayout.save(getContext()); finish(); break;
-                        case 6: finish(); break;
+                        case 1: selectHand(false); setTrying(false); break;
+                        case 2: selectHand(true); setTrying(false); break;
+                        case 3: chooseControls(); break;
+                        case 4: chooseVolumeKey(); break;
+                        case 5: reset(); setTrying(false); break;
+                        case 6: leftLayout.save(getContext()); rightLayout.save(getContext()); finish(); break;
+                        case 7: finish(); break;
                         }
                     }).show();
         }
@@ -135,12 +144,10 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
             else pad.resetPreviewMode();
         }
 
-        private int handLabel() { return layout.right() ? R.string.cv10_pad_right : R.string.cv10_pad_left; }
-
-        private void switchHand() {
+        private void selectHand(boolean right) {
             handles.finishGesture(false);
             handles.selected = -1;
-            layout = layout.right() ? leftLayout : rightLayout;
+            layout = right ? rightLayout : leftLayout;
             pad.setControlLayout(layout);
             handles.invalidate();
         }

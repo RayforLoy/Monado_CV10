@@ -6,18 +6,23 @@ import android.content.SharedPreferences;
 
 /** Runtime-private configuration; clients obtain their pad over their existing Monado connection. */
 public final class Cv10ControllerRoles {
-    public static final int AUTO = 0, PHONE_ONLY = 1, SWAPPED = 2;
+    public static final int AUTO = 0, PHONE_ONLY = 1, SWAPPED = 2, PHONE_ONLY_LEFT = 3;
     public static final int HAND_AUTO = 0, HAND_RIGHT = 1, HAND_LEFT = 2;
+    /** Same window the native driver uses to consider a CF20 report fresh. */
+    private static final long CF20_TIMEOUT_NS = 250_000_000L;
     private static volatile long cf20ReportNs;
     private Cv10ControllerRoles() {}
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("cv10_controller_roles", Context.MODE_PRIVATE);
     }
     public static int storedMode(Context context) { return prefs(context).getInt("mode", AUTO); }
+    private static boolean phoneOnly(int mode) { return mode == PHONE_ONLY || mode == PHONE_ONLY_LEFT; }
+    /** True when a paired CF20 is part of the current arrangement. */
+    public static boolean cf20Active(Context context) { return !phoneOnly(mode(context)); }
     public static int mode(Context context) {
         int mode = storedMode(context);
         // Disabling the phone also makes a paired CF20 available after a phone-only session.
-        return mode == PHONE_ONLY && !enabled(context) ? AUTO : mode;
+        return phoneOnly(mode) && !enabled(context) ? AUTO : mode;
     }
     public static boolean enabled(Context context) { return prefs(context).getBoolean("phone", true); }
     public static int storedHand(Context context) { return prefs(context).getInt("phone_hand", HAND_AUTO); }
@@ -25,19 +30,33 @@ public final class Cv10ControllerRoles {
         int hand = storedHand(context);
         if (hand == HAND_RIGHT) return true;
         if (hand == HAND_LEFT) return false;
-        return storedMode(context) != AUTO;
+        int mode = storedMode(context);
+        return mode != AUTO && mode != PHONE_ONLY_LEFT;
     }
-    public static void noteCf20Report(long timestamp) { cf20ReportNs = timestamp; }
+    public static void noteCf20Report(long timestamp) {
+        if (timestamp != 0) cf20ReportNs = timestamp;
+        else if (!cf20Present()) cf20ReportNs = 0;
+    }
+    /** A CF20 sample arrived inside the freshness window. */
+    public static boolean cf20Present() {
+        long ns = cf20ReportNs;
+        return ns > 0 && System.nanoTime() - ns <= CF20_TIMEOUT_NS;
+    }
     public static boolean phoneIsRight(Context context) {
         int hand = storedHand(context);
         if (hand == HAND_RIGHT) return true;
         if (hand == HAND_LEFT) return false;
-        long age = System.nanoTime() - cf20ReportNs;
-        return mode(context) != AUTO || cf20ReportNs == 0 || age < 0 || age > 250_000_000L;
+        // Single controller: keep the arrangement's default hand.
+        int mode = mode(context);
+        return mode != AUTO && mode != PHONE_ONLY_LEFT;
     }
     public static void save(Context context, boolean enabled, int mode) {
-        if (mode < AUTO || mode > SWAPPED) throw new IllegalArgumentException("Invalid controller role");
-        prefs(context).edit().putBoolean("phone", enabled).putInt("mode", mode).apply();
+        if (mode < AUTO || mode > PHONE_ONLY_LEFT) throw new IllegalArgumentException("Invalid controller role");
+        // The two-hand arrangement is not pinned: its phone hand follows whether
+        // the CF20 is reporting. The phone-only arrangements pin theirs.
+        int hand = mode == AUTO ? HAND_AUTO
+                : mode == PHONE_ONLY || mode == SWAPPED ? HAND_RIGHT : HAND_LEFT;
+        prefs(context).edit().putBoolean("phone", enabled).putInt("mode", mode).putInt("phone_hand", hand).apply();
     }
     public static void saveHand(Context context, boolean enabled, boolean right) {
         int hand = right ? HAND_RIGHT : HAND_LEFT;

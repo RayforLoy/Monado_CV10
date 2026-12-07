@@ -170,7 +170,7 @@ final class Cv10ControllerLauncherInput {
         boolean controllerOnly = secondHome;
         homeStart = 0;
         clearPendingHome();
-        if (!ready || Cv10ControllerRoles.mode(context) == Cv10ControllerRoles.PHONE_ONLY) return;
+        if (!ready || !Cv10ControllerRoles.cf20Active(context)) return;
         if (controllerOnly) {
             recenterGeneration++;
         } else {
@@ -196,7 +196,7 @@ final class Cv10ControllerLauncherInput {
         context.sendOrderedBroadcast(event, null, new BroadcastReceiver() {
             @Override public void onReceive(Context ignored, Intent received) {
                 if (getResultCode() != Activity.RESULT_OK && ready && connectionGeneration == link &&
-                        Cv10ControllerRoles.mode(context) != Cv10ControllerRoles.PHONE_ONLY) {
+                        Cv10ControllerRoles.cf20Active(context)) {
                     nativeRequestViewRecenter(System.nanoTime());
                 }
             }

@@ -145,10 +145,16 @@ clear_exception(JNIEnv *env)
 }
 
 static bool
-report_is_fresh(int64_t timestamp)
+report_is_fresh_ns(int64_t timestamp, int64_t timeout_ns)
 {
 	int64_t now = os_monotonic_get_ns();
-	return timestamp > 0 && timestamp <= now && now - timestamp <= CV10_REPORT_TIMEOUT_NS;
+	return timestamp > 0 && timestamp <= now && now - timestamp <= timeout_ns;
+}
+
+static bool
+report_is_fresh(int64_t timestamp)
+{
+	return report_is_fresh_ns(timestamp, CV10_REPORT_TIMEOUT_NS);
 }
 
 static void
@@ -367,6 +373,9 @@ update_report_with_poses(struct cv10_controller *d,
 		const bool phone = d->phone;
 		// Touch and button events can arrive between two orientation callbacks.
 		const int64_t input_ns = phone ? os_monotonic_get_ns() : timestamp;
+		// The phone report carries the chosen arrangement too, so the role
+		// assignment does not depend on a connected CF20.
+		if (!d->kit && values[19] >= 0.0f) d->mode = (int)values[19];
 		if (!d->kit) {
 			if (phone && !d->buttons_only) {
 				update_phone_inputs(d, values, input_ns);
@@ -889,15 +898,24 @@ controller_roles(struct xrt_system_devices *xsysd, struct xrt_system_roles *out)
 	os_thread_helper_lock(&phone->worker);
 	bool cf_ready = report_is_fresh(cf->report_ns);
 	bool phone_ready = report_is_fresh(phone->report_ns);
-	bool swap = cf->mode == 2;
+	const int mode = phone_ready ? phone->mode : cf->mode;
+	// 0: CF20 right, phone left. 1: phone only, right. 2: CF20 left, phone right.
+	// 3: phone only, left. Single controller keeps the arrangement's default hand.
+	bool swap = mode == 2;
+	const bool phone_only = mode == 1 || mode == 3;
+	const bool phone_left_only = mode == 3;
 	int32_t left = -1, right = -1;
-	if (cf_ready) {
-		if (swap) left = (int32_t)cf->cf20_index;
-		else right = (int32_t)cf->cf20_index;
-	}
-	if (phone_ready) {
-		if (right < 0) right = (int32_t)cf->phone_index;
-		else left = (int32_t)cf->phone_index;
+	if (phone_only) {
+		if (phone_ready) {
+			if (phone_left_only) left = (int32_t)cf->phone_index;
+			else right = (int32_t)cf->phone_index;
+		}
+	} else if (swap) {
+		if (cf_ready) left = (int32_t)cf->cf20_index;
+		if (phone_ready) right = (int32_t)cf->phone_index;
+	} else {
+		if (cf_ready) right = (int32_t)cf->cf20_index;
+		if (phone_ready) left = (int32_t)cf->phone_index;
 	}
 	if (left < 0 && phone_ready && phone->secondary_requested) left = cf->secondary_index;
 	if (left != cf->roles.left || right != cf->roles.right) {

@@ -66,7 +66,7 @@ public final class Cv10ControllerReader {
                         !positionCalibration.sample(sample.arrivalNs, sample.report))) {
                     abortPositionCalibration();
                 }
-                if (Cv10ControllerRoles.mode(context) != Cv10ControllerRoles.PHONE_ONLY) {
+                if (Cv10ControllerRoles.cf20Active(context)) {
                     boolean screenshot = mapping.update(sample.report, launcherInput::cancelMappedHome);
                     int screenshotButtons = sample.report.buttons;
                     if (screenshotButtons != lastScreenshotButtons && Log.isLoggable(SCREENSHOT_TAG, Log.DEBUG)) {
@@ -162,7 +162,7 @@ public final class Cv10ControllerReader {
             return 0;
         }
         final int mode = Cv10ControllerRoles.mode(context);
-        if (mode == Cv10ControllerRoles.PHONE_ONLY) return 0;
+        if (!Cv10ControllerRoles.cf20Active(context)) return 0;
         Cv10ControllerRoles.noteCf20Report(sample.arrivalNs);
         Cv10ControllerReport report = sample.report;
         int buttons = report.buttons & ~mapping.screenshotConsumedKeys();
@@ -215,9 +215,10 @@ public final class Cv10ControllerReader {
         values[19] = mode;
         if (values.length >= 23) {
             values[20] = mapping.buttons(suppressTrigger);
-            values[21] = Cv10PhoneControllerService.extraButtons(mode != Cv10ControllerRoles.SWAPPED);
+            final boolean phoneRight = mode != Cv10ControllerRoles.SWAPPED && mode != Cv10ControllerRoles.PHONE_ONLY_LEFT;
+            values[21] = Cv10PhoneControllerService.extraButtons(phoneRight);
             values[22] = mapping.curve();
-            org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values, mode != Cv10ControllerRoles.SWAPPED, false);
+            org.freedesktop.monado.auxiliary.Cv10GamepadState.hand(values, phoneRight, false);
         }
         if (values.length >= 24) values[23] = Cv10SimulationSettings.poseOptions(simulation);
         Cv10SimulationSettings.writeAimPitch(simulation, Cv10SimulationSettings.CF20_AIM_PITCH, values);
