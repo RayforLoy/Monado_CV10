@@ -26,9 +26,12 @@
 #include "pose_optimize.hpp"
 #include "math.hpp"
 
+#include <cassert>
 #include <ceres/crs_matrix.h>
-#include <cstring>
 #include <cmath>
+#include <cstring>
+#include <span>
+#include <vector>
 
 
 namespace xrt::tracking::constellation::optimizer {
@@ -131,6 +134,26 @@ public: // Methods
 	}
 
 	/*!
+	 * Returns the data as an Eigen vector, asserts the data is already seeded.
+	 */
+	Eigen::Ref<Vector<T, N>>
+	dataVec()
+	{
+		assert(this->seeded);
+		return this->vec;
+	}
+
+	/*!
+	 * Returns the data as an Eigen vector, asserts the data is already seeded.
+	 */
+	Eigen::Ref<const Vector<T, N>>
+	dataVec() const
+	{
+		assert(this->seeded);
+		return this->vec;
+	}
+
+	/*!
 	 * Returns the vector for you to write into and seed. Assumes you have seeded it after this function is called.
 	 */
 	VectorType &
@@ -177,6 +200,72 @@ public: // Methods
 	}
 };
 
+//! Tiny helper to provide safety-checked exclusive access to a scratch buffer.
+template <typename T> struct ExclusiveScratchBuffer
+{
+private: // Fields
+	bool locked;
+	std::vector<T> buf;
+
+public: // Methods
+	//! A single usage of an exclusive scratch buffer, with RAII to unlock
+	struct Usage
+	{
+		ExclusiveScratchBuffer &owner;
+		std::span<T> buf;
+
+		Usage(const Usage &) = delete;
+		Usage &
+		operator=(const Usage &) = delete;
+
+		Usage(ExclusiveScratchBuffer &owner) : owner(owner), buf(owner.buf)
+		{
+			this->owner.locked = true;
+		}
+
+		~Usage()
+		{
+			this->owner.locked = false;
+		}
+
+		T *
+		data()
+		{
+			return this->buf.data();
+		}
+
+		operator std::span<T>()
+		{
+			return this->buf;
+		}
+
+		T &
+		operator[](size_t i)
+		{
+			return this->buf[i];
+		}
+	};
+
+	ExclusiveScratchBuffer(size_t n) : locked(false), buf()
+	{
+		this->buf.resize(n);
+	}
+
+	size_t
+	size() const
+	{
+		return this->buf.size();
+	}
+
+	Usage
+	lock()
+	{
+		assert(!this->locked);
+
+		return {*this};
+	}
+};
+
 /*
  *
  * Parameter block types
@@ -220,38 +309,6 @@ template <typename T> struct WorldGravity
 	{
 		return Vector3<T>(T(0), this->gravity_mag, T(0));
 	}
-};
-
-//! A parameter block for a camera with 2 degrees of freedom, pitch and roll. Yaw is fixed to 0, and it has no position.
-template <typename T> struct PitchRoll
-{
-	static_assert(!std::is_const_v<T>,
-	              "block scalar must not be const — did a `T*` overload deduce T = const double?");
-
-	static constexpr int kNumParameters = 2;
-
-	Vector2<T> pitch_roll;
-
-	void
-	toQuaternion(Quaternion<T> &q) const
-	{
-		// @todo don't optimize on euler angles, use something without singularities.
-		//       what are the chances someone has a camera pointed 90 degrees down?
-
-		q = Quaternion<T>(Eigen::AngleAxis<T>(pitch_roll.y(), Vector3<T>::UnitZ()));
-		q *= Quaternion<T>(Eigen::AngleAxis<T>(pitch_roll.x(), Vector3<T>::UnitX()));
-	}
-
-	Eigen::Transform<T, 3, Eigen::Isometry>
-	toTransform() const
-	{
-		Quaternion<T> q;
-		this->toQuaternion(q);
-
-		return Eigen::Transform<T, 3, Eigen::Isometry>(q);
-	}
-
-	PitchRoll(Eigen::Ref<const Vector<T, kNumParameters>> parameters) : pitch_roll(parameters) {}
 };
 
 /*!
@@ -305,12 +362,6 @@ template <typename T> struct Pose
 	{
 		return Eigen::Translation<T, 3>(translation.x(), translation.y(), translation.z()) *
 		       Eigen::Transform<T, 3, Eigen::Isometry>(this->rotation);
-	}
-
-	void
-	getQuaternion(Quaternion<T> &q) const
-	{
-		q = this->rotation;
 	}
 
 	xrt_pose
@@ -442,7 +493,12 @@ struct QuaternionManifoldFunctor
 		const Eigen::Map<const Eigen::Quaternion<T>> q_x(x);
 		Eigen::Map<Eigen::Vector3<T>> result(y_minus_x);
 
-		result = quat_ln_so3(Eigen::Quaternion<T>(q_x.conjugate() * q_y));
+		auto q_d = Eigen::Quaternion<T>(q_x.conjugate() * q_y);
+		if (q_d.w() < T(0)) {
+			q_d.coeffs() = -q_d.coeffs();
+		}
+
+		result = quat_ln_so3(q_d);
 		return true;
 	}
 };
@@ -452,6 +508,60 @@ typedef ceres::AutoDiffManifold<QuaternionManifoldFunctor, 4, 3> QuaternionManif
 
 //! Pose manifold, (tX, tY, tZ), (qX, qY, qZ, qW)
 typedef ceres::ProductManifold<ceres::EuclideanManifold<3>, QuaternionManifold> PoseManifold;
+
+/*!
+ * Pose with only world-frame pitch (X) and roll (Z) free, holding position fixed,
+ * and not allowing the solve to adjust yaw directly to achieve a better fit.
+ *
+ * Yaw can move through a combination of pitch and rolling, but that's fine,
+ * it shouldn't affect the solver's ability to converge.
+ */
+struct TwoDofPoseManifoldFunctor
+{
+	template <typename T>
+	bool
+	Plus(const T *x, const T *delta_raw, T *x_plus_delta) const
+	{
+		const Eigen::Map<const Eigen::Vector2<T>> delta(delta_raw);
+
+		const Eigen::Map<const Eigen::Quaternion<T>> q(x + kPoseStateRotStart);
+		const Eigen::Map<const Eigen::Vector3<T>> t(x + kPoseStatePosStart);
+
+		Eigen::Map<Eigen::Quaternion<T>> result_q(x_plus_delta + kPoseStateRotStart);
+		Eigen::Map<Eigen::Vector3<T>> result_t(x_plus_delta + kPoseStatePosStart);
+
+		result_t = t;
+		result_q = quat_exp_so3(Eigen::Vector3<T>(delta[0], T(0), delta[1])) * q;
+		return true;
+	}
+
+	/*!
+	 * @note: This is technically wrong.. but this function is never called so it's fine!
+	 *        The difference can definitely have a Y axis component, and we're dropping that.
+	 */
+	template <typename T>
+	bool
+	Minus(const T *y, const T *x, T *y_minus_x) const
+	{
+		Eigen::Map<Eigen::Vector2<T>> result(y_minus_x);
+
+		const Eigen::Map<const Eigen::Quaternion<T>> q_y(y + kPoseStateRotStart);
+		const Eigen::Map<const Eigen::Quaternion<T>> q_x(x + kPoseStateRotStart);
+
+		auto q_d = Eigen::Quaternion<T>(q_y * q_x.conjugate());
+		if (q_d.w() < T(0)) {
+			q_d.coeffs() = -q_d.coeffs();
+		}
+
+		const Eigen::Vector3<T> w = quat_ln_so3(q_d);
+
+		result = w({0, 2}); // swizzle out the X and Z parameters
+
+		return true;
+	}
+};
+
+typedef ceres::AutoDiffManifold<TwoDofPoseManifoldFunctor, 7, 2> TwoDofPoseManifold;
 
 //! Pose plus linear velocity, (tX, tY, tZ), (qX, qY, qZ, qW), (vX, vY, vZ). 10 ambient, 9 tangent.
 typedef ceres::ProductManifold<ceres::EuclideanManifold<3>, //

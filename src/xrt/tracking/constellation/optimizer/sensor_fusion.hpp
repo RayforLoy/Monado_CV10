@@ -49,16 +49,6 @@ using namespace xrt::tracking::constellation::optimizer;
 //! How many keyframes to keep in our sliding window.
 static constexpr uint32_t kSlidingWindowSize = 3;
 
-//! The number of IMU samples to keep in our ring buffer
-static constexpr uint32_t kImuBufferSize = 5000;
-
-/*!
- * The most IMU samples we ever expect to find between two keyframes. At a 1KHz IMU and a keyframe every few tens of
- * milliseconds the real count is well under a hundred, so this is generous headroom rather than a tight bound. Sizing
- * the staging buffer off this instead of `kImuBufferSize` keeps it small enough to sit on the stack.
- */
-static constexpr uint32_t kMaxImuSamplesPerKeyframe = 512;
-
 /*!
  * How many newer keyframes have to pile up before a keyframe gets sealed and marginalized.
  */
@@ -102,13 +92,15 @@ struct Keyframe
 	uint32_t mosaic_idx;
 	//! The timestamp of this observation
 	timepoint_ns timestamp_ns;
+	//! The per-mosaic sequence ID of this observation.
+	uint64_t sequence_id;
 
 	/*!
 	 * Set once this keyframe can no longer accept observations due to marginalization or age.
 	 */
 	bool sealed;
 
-	std::array<DeviceObservation, XRT_TRACKING_MAX_CAMS> observations;
+	std::array<DeviceObservation, XRT_TRACKING_MAX_FRAME_SOURCES> observations;
 	uint32_t num_observations;
 };
 
@@ -223,15 +215,17 @@ struct DeviceImuCalibration
 	xrt_vec3_f64 accel_scale XRT_VEC3_ONE;
 
 	//! The LED model -> IMU rotation.
-	xrt_quat Qcv_model_imu XRT_QUAT_IDENTITY;
+	xrt_quat_f64 Qcv_model_imu XRT_QUAT_IDENTITY;
 };
 
 struct DeviceSolveState
 {
 	//! The time of the solve
 	timepoint_ns time_ns;
-	//! The world -> LED model pose at the solve
-	xrt_pose Tcv_world_device;
+	//! The position component of the world -> LED model pose at the solve
+	xrt_vec3_f64 Tcv_world_device;
+	//! The orientation component of the world -> LED model pose at the solve
+	xrt_quat_f64 Qcv_world_device;
 	//! The world velocity at the solve
 	xrt_vec3_f64 world_velocity;
 	//! The imu calibration at the solve
@@ -286,7 +280,7 @@ public: // Fields
 
 	/*!
 	 * The total number of IMU samples ever pushed for this device. Absolute sample `n` lives in ring slot
-	 * `n % kImuBufferSize`, so this is both the write pointer and the count of samples that have ever been
+	 * `n % size`, so this is both the write pointer and the count of samples that have ever been
 	 * written. Incrementing forever means there's no wraparound behaviour to worry about when the reader gets
 	 * lapped by the writer.
 	 *
@@ -299,8 +293,9 @@ public: // Fields
 
 	std::atomic<timepoint_ns> latest_imu_ts_ns;
 
-	//! The buffered IMU samples, indexed by absolute sample index modulo `kImuBufferSize`.
-	std::array<RingImuSample, kImuBufferSize> imu_samples;
+	//! The buffered IMU samples, indexed by absolute sample index modulo `.size()`.
+	std::vector<RingImuSample> imu_samples;
+	ExclusiveScratchBuffer<xrt_imu_sample> scratch_imu_samples;
 
 public: // Methods
 	Device(t_constellation_device_id_t id,
@@ -345,8 +340,10 @@ public: // Fields
 //! A device's solved state at one keyframe.
 struct SolvedDeviceKeyframe
 {
-	//! Solved world -> LED model pose.
-	xrt_pose Tcv_world_device;
+	//! The positional part of the solved world -> LED model pose.
+	xrt_vec3_f64 Tcv_world_device;
+	//! The orientational part of the solved world -> LED model pose.
+	xrt_quat_f64 Qcv_world_device;
 	//! Solved world-frame velocity, in meters per second.
 	xrt_vec3_f64 linear_velocity;
 
@@ -402,7 +399,7 @@ struct SnapshotKeyframe
 	bool sealed;
 
 	uint32_t num_observations;
-	std::array<SnapshotObservation, XRT_TRACKING_MAX_CAMS> observations;
+	std::array<SnapshotObservation, XRT_TRACKING_MAX_FRAME_SOURCES> observations;
 
 	SolvedDeviceKeyframe device;
 };
@@ -415,10 +412,10 @@ struct SnapshotDevice
 	uint32_t keyframe_mask;
 
 	//! Solved LED model -> IMU rotation.
-	xrt_quat Qcv_model_imu;
+	xrt_quat_f64 Qcv_model_imu;
 
 	//! The LED model -> IMU rotation from the rig calibration, for measuring how far the solve has walked from it.
-	xrt_quat calibrated_Qcv_model_imu;
+	xrt_quat_f64 calibrated_Qcv_model_imu;
 };
 
 /*!
@@ -493,7 +490,8 @@ public: // Fields
 	uint32_t num_keyframes{0};
 
 	//! The cameras that are present in the system
-	std::array<std::array<CameraDescription, XRT_TRACKING_MAX_CAMS>, XRT_CONSTELLATION_MAX_TRACKING_MOSAICS>
+	std::array<std::array<CameraDescription, XRT_TRACKING_MAX_FRAME_SOURCES>,
+	           XRT_CONSTELLATION_MAX_TRACKING_MOSAICS>
 	    cameras{};
 
 	Device device;
