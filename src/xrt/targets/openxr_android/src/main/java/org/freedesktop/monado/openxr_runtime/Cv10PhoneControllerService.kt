@@ -43,6 +43,8 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
     private var homeSinceNs = 0L
     private var homeResetFired = false
     private var homePulseUntilNs = 0L
+    private var homeHeldMask = 0
+    private var homePulseMask = 0
     @Volatile private var pose: Pose? = null
     private var uiHeld = 0
     private val hardware = IntArray(2)
@@ -117,6 +119,8 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         homeSinceNs = 0L
         homeResetFired = false
         homePulseUntilNs = 0L
+        homeHeldMask = 0
+        homePulseMask = 0
     }
 
     private fun mergeButtons() {
@@ -273,31 +277,39 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         refreshHand(now)
         val buttons = buttonsAt(now)
         val primary = Action.forHand(buttons, right, true) and Action.BUTTON_MASK
-        // Long-press the virtual pad Home button (or a remapped volume key):
-        // reset the laser pose and the view direction together, like Quest.
-        // The Home bit is withheld while held so a long press can never reach
-        // the client as a short-press Home: short presses are emitted as a
-        // pulse on release, long presses fire the reset and emit nothing.
+        // Long-press the virtual pad system button (Home on the right layout,
+        // Menu on the left; a remapped volume key works too): reset the laser
+        // pose and the view direction together, like Quest. Those bits are
+        // withheld while held so a long press can never reach the client as a
+        // short-press Home/Menu: short presses pulse on release, long presses
+        // fire the reset and emit nothing.
         var primaryOut = primary
-        if (primary and Action.HOME != 0) {
+        val systemMask = primary and (Action.HOME or Action.MENU)
+        if (systemMask != 0) {
             if (homeSinceNs == 0L) {
                 homeSinceNs = now
-            } else if (!homeResetFired && now - homeSinceNs >= HOME_HOLD_NS) {
-                homeResetFired = true
-                center()
-                sharedCenterTime = System.nanoTime()
-                Cv10ControllerLauncherInput.requestViewRecenterNow()
-                Log.i("Cv10PhoneController", "Home long-press: laser and view recenter")
+                homeHeldMask = systemMask
+            } else {
+                homeHeldMask = homeHeldMask or systemMask
+                if (!homeResetFired && now - homeSinceNs >= HOME_HOLD_NS) {
+                    homeResetFired = true
+                    center()
+                    sharedCenterTime = System.nanoTime()
+                    Cv10ControllerLauncherInput.requestViewRecenterNow()
+                    Log.i("Cv10PhoneController", "Home long-press: laser and view recenter")
+                }
             }
-            primaryOut = primary and Action.HOME.inv()
+            primaryOut = primary and (Action.HOME or Action.MENU).inv()
         } else {
             if (homeSinceNs != 0L && !homeResetFired) {
                 homePulseUntilNs = now + HOME_PULSE_NS
+                homePulseMask = homeHeldMask
             }
             homeSinceNs = 0L
             homeResetFired = false
-            primaryOut = if (now < homePulseUntilNs) primary or Action.HOME
-                         else primary and Action.HOME.inv()
+            homeHeldMask = 0
+            primaryOut = if (now < homePulseUntilNs) primary or homePulseMask
+                         else primary and (Action.HOME or Action.MENU).inv()
         }
         values[0] = pose.aim.x; values[1] = pose.aim.y; values[2] = pose.aim.z; values[3] = pose.aim.w
         values[4] = 1f

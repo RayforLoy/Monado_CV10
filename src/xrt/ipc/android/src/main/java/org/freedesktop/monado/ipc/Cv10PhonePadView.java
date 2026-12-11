@@ -374,7 +374,7 @@ final class Cv10PhonePadView extends FrameLayout {
                     ? new int[] {Cv10PhonePadLayout.X, Cv10PhonePadLayout.Y, B, A,
                             GRIP_L, LATCH_L, LATCH_R, GRIP_R, MENU, HOME, STICK, SCREENSHOT}
                     : new int[] {Cv10PhonePadLayout.X, Cv10PhonePadLayout.Y, A, B,
-                            GRIP_L, LATCH_L, GRIP_R, LATCH_R, STICK, HOME, MENU, SCREENSHOT};
+                            GRIP_L, LATCH_L, GRIP_R, LATCH_R, STICK, MENU, HOME, SCREENSHOT};
             for (Rect rect : bounds) rect.setEmpty();
             bounds[JOYSTICK].set(inset, top, w - inset, Math.max(top, triggerTop - dp(8)));
             bounds[TRIGGER].set(inset, triggerTop, w - inset, rowsTop);
