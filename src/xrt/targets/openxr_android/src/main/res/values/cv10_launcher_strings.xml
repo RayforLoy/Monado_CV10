@@ -2,9 +2,19 @@
 <!-- SPDX-License-Identifier: BSL-1.0 -->
 <resources>
     <string name="cv10_phone_show">Show phone controller in OpenXR apps</string>
+    <string name="cv10_phone_right">Right hand</string>
+    <string name="cv10_phone_left">Left hand</string>
+    <string name="cv10_phone_preview">Current: %1$s</string>
+    <string name="cv10_save">Save</string>
+    <string name="cv10_phone_saved">Saved</string>
     <string name="cv10_role_auto">Two hands · CF20 right, phone left</string>
     <string name="cv10_role_phone">Phone only · right hand</string>
+    <string name="cv10_role_phone_left">Phone only · left hand</string>
     <string name="cv10_role_swap">Swap hands · CF20 left, phone right</string>
+    <string name="cv10_role_preview_auto">phone left, CF20 right</string>
+    <string name="cv10_role_preview_phone">phone only, right hand</string>
+    <string name="cv10_role_preview_phone_left">phone only, left hand</string>
+    <string name="cv10_role_preview_swap">phone right, CF20 left</string>
     <string name="cv10_phone_start">Phone control for OpenXR apps</string>
     <string name="cv10_phone_active">OpenXR phone controller is on</string>
     <string name="cv10_phone_stop">Stop phone controller</string>

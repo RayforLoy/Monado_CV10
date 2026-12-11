@@ -201,6 +201,17 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 		oxr_slog(slog, "\n\t\t\t\tOverride failed");
 	}
 
+	// CV10 devices expose the full Touch input set (see the touch_inputs
+	// table in cv10_controller.c, with aim/grip routed to the native poses),
+	// so present them as Oculus Touch controllers: handed tracked-pointer
+	// sources in WebXR instead of one generic simple controller per hand.
+	// Fall through to the native Huawei/Daydream/Simple profiles when the
+	// app did not suggest Touch bindings.
+	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
+	                                        subaction_path, info)) {
+		return;
+	}
+
 	if (try_resolve_native_profile(slog, registry, suggested_profiles, dev->name, subaction_path, info)) {
 		return;
 	}
@@ -217,11 +228,6 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 	if (cv10 &&
 	    try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_SIMPLE_CONTROLLER, subaction_path,
 	                               info)) {
-		return;
-	}
-
-	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
-	                                        subaction_path, info)) {
 		return;
 	}
 

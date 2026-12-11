@@ -85,6 +85,11 @@ final class Cv10PhonePadOverlay {
                             host.touch(owner, active, x, y);
                         }
                         @Override public void recenter() { host.recenter(owner); }
+                        @Override public void swapHands() {
+                            Cv10ControllerRoles.swapHands(context);
+                            Log.i(TAG, "Phone controller hands swapped, phoneIsRight=" +
+                                    Cv10ControllerRoles.phoneIsRight(context));
+                        }
                         @Override public void screenshot() { screenshot.run(); }
                         @Override public int recordingLabel() {
                             return Cv10VrRecording.buttonEnabled() ? Cv10VrRecording.buttonLabel() : 0;

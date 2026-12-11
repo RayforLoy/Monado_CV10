@@ -5,6 +5,7 @@
     <string name="pad_xbox">Xbox 手柄</string>
     <string name="pad_pc">Windows XInput · 已配对电脑</string>
     <string name="pad_close">关闭手机手柄</string>
+    <string name="pad_swap_hands">左右手互换</string>
     <string name="pad_resume">继续使用</string>
     <string name="pad_sleep">手机手柄已关闭</string>
     <string name="pad_wake">双击屏幕中央恢复</string>

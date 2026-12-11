@@ -31,6 +31,8 @@ final class Cv10PhonePadView extends FrameLayout {
         default boolean paired() { return false; }
         default int recordingLabel() { return 0; }
         default void toggleRecording() {}
+        /** Realtime swap of the phone controller between the left and right hands. */
+        default void swapHands() {}
     }
 
     private final Cv10XboxFace xbox;
@@ -180,6 +182,10 @@ final class Cv10PhonePadView extends FrameLayout {
                 selectMode(mode);
             });
         }
+        menuButton(R.string.pad_swap_hands, () -> {
+            input.swapHands();
+            selectMode(mode);
+        });
         menuButton(R.string.pad_close, () -> input.suspend(true));
         menuButton(R.string.pad_resume, () -> selectMode(mode));
         updateFace();
@@ -368,7 +374,7 @@ final class Cv10PhonePadView extends FrameLayout {
                     ? new int[] {Cv10PhonePadLayout.X, Cv10PhonePadLayout.Y, B, A,
                             GRIP_L, LATCH_L, LATCH_R, GRIP_R, MENU, HOME, STICK, SCREENSHOT}
                     : new int[] {Cv10PhonePadLayout.X, Cv10PhonePadLayout.Y, A, B,
-                            GRIP_L, LATCH_L, GRIP_R, LATCH_R, STICK, HOME, MENU, SCREENSHOT};
+                            GRIP_L, LATCH_L, GRIP_R, LATCH_R, STICK, MENU, HOME, SCREENSHOT};
             for (Rect rect : bounds) rect.setEmpty();
             bounds[JOYSTICK].set(inset, top, w - inset, Math.max(top, triggerTop - dp(8)));
             bounds[TRIGGER].set(inset, triggerTop, w - inset, rowsTop);

@@ -37,6 +37,7 @@
 #include <mutex>
 #include <string>
 #include <algorithm>
+#include <set>
 
 
 namespace {
@@ -88,6 +89,7 @@ struct OptimizationCameraSample
 struct DeviceKeyframe
 {
 	timepoint_ns timestamp_ns;
+	uint64_t sequence_id;
 	PreintegratedImuSamples preintegration;
 	std::vector<OptimizationCameraSample> camera_samples;
 };
@@ -120,7 +122,8 @@ public: // Fields
 	std::array<double, WorldGravity<double>::kNumParameters> world_gravity{};
 	std::array<double, ImuBias<double>::kNumParameters> imu_bias{};
 	std::array<double, ImuExtrinsics<double>::kNumParameters> imu_extrinsics{};
-	std::array<double, PitchRoll<double>::kNumParameters> static_camera{};
+	//! The 2dof camera's pose, held to pitch and roll about the origin by @ref TwoDofPoseManifold.
+	std::array<double, Pose<double>::kNumParameters> static_camera{};
 	std::vector<std::array<double, Pose<double>::kNumParameters>> dynamic_cameras;
 	std::vector<std::array<double, PoseWithVelocity<double>::kNumParameters>> keyframes;
 
@@ -210,154 +213,6 @@ public: // Methods
 	}
 };
 
-//! A single LED observation
-struct CameraObservationLed
-{
-	xrt_vec2 point2d;
-	xrt_vec3 point3d;
-};
-
-/*!
- * Writes the whitened reprojection residuals for every LED of one observation, two per LED.
- *
- * The whole observation is one factor rather than one per LED, so that a pose recovered from a bad constellation
- * match is robustified as the single mistake it is: its LEDs are individually well localized and all wrong in the
- * same direction, which is exactly the case a per-LED loss cannot see.
- */
-template <typename T>
-void
-computeCameraObservationResiduals(const camera_model &params,
-                                  const std::span<const CameraObservationLed> &leds,
-                                  const Eigen::Transform<T, 3, Eigen::Isometry> &predicted_T_world_camera,
-                                  const Eigen::Transform<T, 3, Eigen::Isometry> &predicted_T_world_model,
-                                  T *residuals)
-{
-	const auto predicted_T_camera_world = predicted_T_world_camera.inverse();
-	const auto predicted_T_camera_model = predicted_T_camera_world * predicted_T_world_model;
-
-	const Quaternion<T> Q_cam_model(predicted_T_camera_model.rotation());
-
-	for (size_t i = 0; i < leds.size(); i++) {
-		const CameraObservationLed &led = leds[i];
-
-		const Vector2<T> blob_position_2d(T(led.point2d.x), T(led.point2d.y));
-		const Vector3<T> T_model_led(T(led.point3d.x), T(led.point3d.y), T(led.point3d.z));
-
-		Map<Vector2<T>> residual(residuals + (i * kNumLedResiduals));
-		computeLedResidual<T>(                      //
-		    params,                                 //
-		    predicted_T_camera_model.translation(), //
-		    Q_cam_model,                            //
-		    blob_position_2d,                       //
-		    T_model_led,                            //
-		    residual);                              //
-
-		residual /= T(kBlobPositionSigmaPixels);
-	}
-}
-
-/*
- *
- * Cost functors
- *
- */
-
-
-//! Camera observation with a fixed-pose camera.
-struct FixedCameraObservationCostFunctor
-{
-	camera_model params;
-	std::vector<CameraObservationLed> leds;
-	xrt_pose Tcv_world_cam;
-
-	template <typename T>
-	bool
-	operator()(const T *const keyframe_parameters, T *residuals) const
-	{
-		const Pose<T> predicted_T_world_model{
-		    Map<const Vector<T, Pose<T>::kNumParameters>>(keyframe_parameters)};
-
-		computeCameraObservationResiduals<T>(                //
-		    this->params,                                    //
-		    this->leds,                                      //
-		    isometryFromPose(this->Tcv_world_cam).cast<T>(), //
-		    predicted_T_world_model.toTransform(),           //
-		    residuals);                                      //
-
-		return true;
-	}
-};
-
-typedef ceres::AutoDiffCostFunction<FixedCameraObservationCostFunctor,        //
-                                    ceres::DYNAMIC,                           //
-                                    PoseWithVelocity<double>::kNumParameters> //
-    FixedCameraObservationCostFunction;
-
-//! Camera observation against the camera pinned at the origin with only pitch and roll free.
-struct TwoDofCameraObservationCostFunctor
-{
-	camera_model params;
-	std::vector<CameraObservationLed> leds;
-
-	template <typename T>
-	bool
-	operator()(const T *const keyframe_parameters, const T *const pitch_roll_parameters, T *residuals) const
-	{
-		const Pose<T> predicted_T_world_model{
-		    Map<const Vector<T, Pose<T>::kNumParameters>>(keyframe_parameters)};
-
-		const PitchRoll<T> predicted_pitch_roll{
-		    Map<const Vector<T, PitchRoll<T>::kNumParameters>>(pitch_roll_parameters)};
-
-		computeCameraObservationResiduals<T>(      //
-		    this->params,                          //
-		    this->leds,                            //
-		    predicted_pitch_roll.toTransform(),    //
-		    predicted_T_world_model.toTransform(), //
-		    residuals);                            //
-
-		return true;
-	}
-};
-
-typedef ceres::AutoDiffCostFunction<TwoDofCameraObservationCostFunctor,       //
-                                    ceres::DYNAMIC,                           //
-                                    PoseWithVelocity<double>::kNumParameters, //
-                                    PitchRoll<double>::kNumParameters>        //
-    TwoDofCameraObservationCostFunction;
-
-//! Camera observation against a camera whose full pose is being solved for.
-struct DynamicCameraObservationCostFunctor
-{
-	camera_model params;
-	std::vector<CameraObservationLed> leds;
-
-	template <typename T>
-	bool
-	operator()(const T *const keyframe_parameters, const T *const camera_parameters, T *residuals) const
-	{
-		const Pose<T> predicted_T_world_model{
-		    Map<const Vector<T, Pose<T>::kNumParameters>>(keyframe_parameters)};
-
-		const Pose<T> predicted_T_world_camera{
-		    Map<const Vector<T, Pose<T>::kNumParameters>>(camera_parameters)};
-
-		computeCameraObservationResiduals<T>(       //
-		    this->params,                           //
-		    this->leds,                             //
-		    predicted_T_world_camera.toTransform(), //
-		    predicted_T_world_model.toTransform(),  //
-		    residuals);                             //
-
-		return true;
-	}
-};
-
-typedef ceres::AutoDiffCostFunction<DynamicCameraObservationCostFunctor,      //
-                                    ceres::DYNAMIC,                           //
-                                    PoseWithVelocity<double>::kNumParameters, //
-                                    Pose<double>::kNumParameters>             //
-    DynamicCameraObservationCostFunction;
 
 /*!
  * Holds everything the solve needs: the observations, how each camera is parameterized, and the parameter blocks
@@ -372,7 +227,7 @@ struct RigCalibrationProblem
 	std::vector<DeviceKeyframe> keyframes;
 	std::map<std::pair<size_t, size_t>, OptimizerCamera> cameras;
 
-	//! Whether we're optimizing the pitch and roll of a camera with a fixed yaw.
+	//! Whether we're optimizing the pitch and roll of an anchor camera.
 	bool optimizing_static_camera{};
 
 	ParameterBlocks parameter_blocks;
@@ -381,28 +236,23 @@ struct RigCalibrationProblem
 	std::vector<ceres::ResidualBlockId> imu_residual_blocks;
 	std::vector<ceres::ResidualBlockId> camera_residual_blocks;
 
-	/*!
-	 * The camera losses, keyed by the residual count they were sized for. Borrowed by the problem rather than
-	 * owned by it, so they have to outlive it. The problem is built from this and torn down
-	 * first. Map nodes are stable, so handing out references to them is safe as more are added.
-	 */
-	std::map<int, ceres::HuberLoss> camera_losses;
+	//! Borrowed by the problem, which is torn down first.
+	CameraLossCache camera_losses;
 
 	RigCalibrationProblem(const std::vector<DeviceKeyframe> &keyframes,
 	                      const std::vector<CameraDescription> &cameras)
 	    : keyframes(keyframes), cameras({})
 	{
 		/*
-		 * If no cameras have a concrete pose, then we need to lock one camera at the origin with fixed yaw and
-		 * variable pitch/roll. The optimizer needs some static reference frame to be able to converge.
+		 * If no cameras have a concrete pose, then we need to lock one camera at the origin.
+		 * The optimizer needs some static reference frame to be able to converge.
 		 */
 		this->optimizing_static_camera =
 		    !std::any_of(cameras.begin(), cameras.end(),
 		                 [](const CameraDescription &camera) { return camera.has_concrete_pose; });
 
 		/*
-		 * Counts the parameter blocks handed out so far, which is not the same as the number of cameras
-		 * visited: the 2dof camera has no pose block of its own.
+		 * Counts the parameter blocks handed out so far. The 2dof camera has no dynamic camera slot.
 		 */
 		uint32_t dynamic_camera_idx = 0;
 		bool assigned_2dof_camera = false;
@@ -418,7 +268,10 @@ struct RigCalibrationProblem
 			};
 
 			if (this->optimizing_static_camera && !assigned_2dof_camera) {
-				// The first camera is the static camera, it has a fixed yaw and variable pitch/roll.
+				/*
+				 * The first camera is the static camera, it's locked at the origin without a
+				 * world-frame yaw adjustment.
+				 */
 				optimizer_camera.is_2dof_camera = true;
 				assigned_2dof_camera = true;
 			}
@@ -436,23 +289,6 @@ struct RigCalibrationProblem
 	}
 
 	/*!
-	 * The Huber loss for a camera factor carrying `num_residuals` residuals, allocating it on first use.
-	 */
-	ceres::LossFunction &
-	cameraLossForResidualCount(int num_residuals)
-	{
-		const auto it = this->camera_losses.find(num_residuals);
-		if (it != this->camera_losses.end()) {
-			return it->second;
-		}
-
-		const double dof = static_cast<double>(num_residuals);
-		const double threshold = std::sqrt(dof + (kCameraHuberDeltaSigmas * std::sqrt(2.0 * dof)));
-
-		return this->camera_losses.try_emplace(num_residuals, threshold).first->second;
-	}
-
-	/*!
 	 * Wires every factor up to the blocks it reads.
 	 *
 	 * The manifolds are borrowed rather than owned, so they must outlive the problem. Cost functions are heap
@@ -461,6 +297,7 @@ struct RigCalibrationProblem
 	void
 	build(ceres::Problem &problem,
 	      PoseManifold &pose_manifold,
+	      TwoDofPoseManifold &two_dof_pose_manifold,
 	      PoseWithVelocityManifold &pose_velocity_manifold,
 	      QuaternionManifold &quaternion_manifold)
 	{
@@ -523,7 +360,8 @@ struct RigCalibrationProblem
 		}
 
 		if (blocks.hasStaticCamera()) {
-			problem.AddParameterBlock(blocks.static_camera.data(), PitchRoll<double>::kNumParameters);
+			problem.AddParameterBlock(blocks.static_camera.data(), Pose<double>::kNumParameters,
+			                          &two_dof_pose_manifold);
 		}
 
 		for (int i = 0; i < blocks.numDynamicCameras(); i++) {
@@ -573,34 +411,23 @@ struct RigCalibrationProblem
 
 				double *keyframe_block = blocks.keyframes.at(keyframe).data();
 
-				std::vector<CameraObservationLed> leds;
-				leds.reserve(camera_sample.num_points);
-				for (size_t i = 0; i < camera_sample.num_points; i++) {
-					leds.push_back({
-					    .point2d = camera_sample.points2d[i],
-					    .point3d = camera_sample.points3d[i],
-					});
-				}
+				std::vector<CameraObservationLed> leds = cameraObservationLeds(camera_sample);
 
 				if (leds.empty()) {
 					continue;
 				}
 
 				const int num_residuals = static_cast<int>(leds.size()) * kNumLedResiduals;
-				ceres::LossFunction &camera_loss = this->cameraLossForResidualCount(num_residuals);
+				ceres::LossFunction &camera_loss = this->camera_losses.forResidualCount(num_residuals);
 
-				if (camera_description.is_2dof_camera) {
-					// 2dof camera
-					this->camera_residual_blocks.push_back(problem.AddResidualBlock( //
-					    new TwoDofCameraObservationCostFunction(
-					        new TwoDofCameraObservationCostFunctor{camera_description.params,
-					                                               std::move(leds)},
-					        num_residuals),
-					    &camera_loss,                  //
-					    keyframe_block,                //
-					    blocks.static_camera.data())); //
-				} else if (camera_description.dynamic) {
-					// Dynamic camera
+				if (camera_description.is_2dof_camera || camera_description.dynamic) {
+					// Solved camera, the 2dof one is held to pitch and roll by its manifold.
+					double *camera_block =
+					    camera_description.is_2dof_camera
+					        ? blocks.static_camera.data()
+					        : blocks.dynamic_cameras.at(camera_description.dynamic_parameter_idx)
+					              .data();
+
 					this->camera_residual_blocks.push_back(problem.AddResidualBlock( //
 					    new DynamicCameraObservationCostFunction(
 					        new DynamicCameraObservationCostFunctor{camera_description.params,
@@ -608,8 +435,7 @@ struct RigCalibrationProblem
 					        num_residuals),
 					    &camera_loss,   //
 					    keyframe_block, //
-					    blocks.dynamic_cameras.at(camera_description.dynamic_parameter_idx)
-					        .data())); //
+					    camera_block)); //
 				} else {
 					// Fixed camera
 					this->camera_residual_blocks.push_back(problem.AddResidualBlock( //
@@ -631,25 +457,6 @@ struct RigCalibrationProblem
  * Result unpacking
  *
  */
-
-xrt_pose
-toXrtPose(const Quaterniond &orientation, const Vector3d &position)
-{
-	xrt_pose out = XRT_POSE_IDENTITY;
-	map_quat(out.orientation) = orientation.normalized().cast<float>();
-	map_vec3(out.position) = position.cast<float>();
-
-	return out;
-}
-
-xrt_pose
-toXrtPose(const Pose<double> &pose)
-{
-	Quaterniond orientation;
-	pose.getQuaternion(orientation);
-
-	return toXrtPose(orientation, pose.translation);
-}
 
 /*!
  * Estimates the pitch and roll of the 2dof camera by estimating where "up" is to the IMU.
@@ -722,8 +529,8 @@ estimateTwoDofCameraTilt(const std::vector<DeviceKeyframe> &keyframes, const Opt
 	const Vector3d up = up_sum.normalized();
 
 	/*
-	 * PitchRoll builds Rz(roll) * Rx(pitch), so pitch is chosen to flatten Z and roll then swings what is left
-	 * onto world up, which is -Y in this Y-down world.
+	 * The seed rotation is Rz(roll) * Rx(pitch), so pitch is chosen to flatten Z and roll then swings what is
+	 * left onto world up, which is -Y in this Y-down world.
 	 */
 	const double pitch = std::atan2(-up.z(), up.y());
 	const double flattened_y = std::sqrt((up.y() * up.y()) + (up.z() * up.z()));
@@ -787,14 +594,16 @@ seedParameterBlocks(RigCalibrationProblem &problem)
 		const OptimizerCamera &camera = pair.second;
 
 		if (camera.is_2dof_camera) {
-			Map<Vector<double, PitchRoll<double>::kNumParameters>> pitch_roll_parameters(
-			    blocks.static_camera.data());
-
 			const auto tilt = estimateTwoDofCameraTilt(problem.keyframes, camera);
-			pitch_roll_parameters = tilt.value_or(Vector2<double>::Zero());
+			const Vector2<double> pitch_roll = tilt.value_or(Vector2<double>::Zero());
+
+			// At the origin, tilted by Rz(roll) * Rx(pitch).
+			const Pose<double> seed(Quaterniond(Eigen::AngleAxisd(pitch_roll.y(), Vector3d::UnitZ())) *
+			                        Quaterniond(Eigen::AngleAxisd(pitch_roll.x(), Vector3d::UnitX())));
+			seed.pack(Map<Vector<double, Pose<double>::kNumParameters>>(blocks.static_camera.data()));
 
 			summary.two_dof_tilt = tilt;
-			camera_seeds[pair.first] = PitchRoll<double>(pitch_roll_parameters).toTransform();
+			camera_seeds[pair.first] = seed.toTransform();
 			continue;
 		}
 
@@ -996,7 +805,7 @@ unpackResult(t_constellation_device_id_t device_id,
 		map_vec3_f64(result.imu.accel_bias) = bias.accel_bias;
 		map_vec3_f64(result.imu.gyro_bias) = bias.gyro_bias;
 		map_vec3_f64(result.imu.accel_scale) = bias.accel_scale;
-		map_quat(result.imu.Qcv_model_imu) = extrinsics.Q_model_imu.cast<float>();
+		map_quat_f64(result.imu.Qcv_model_imu) = extrinsics.Q_model_imu;
 	}
 
 	{
@@ -1020,19 +829,15 @@ unpackResult(t_constellation_device_id_t device_id,
 		};
 
 		if (camera.is_2dof_camera) {
-			const PitchRoll<double> pitch_roll(
-			    Map<const Vector<double, PitchRoll<double>::kNumParameters>>(blocks.static_camera.data()));
+			const Pose<double> pose(
+			    Map<const Vector<double, Pose<double>::kNumParameters>>(blocks.static_camera.data()));
 
-			Quaterniond orientation;
-			pitch_roll.toQuaternion(orientation);
-
-			camera_calibration.Tcv_world_cam = XRT_POSE_IDENTITY;
-			map_quat(camera_calibration.Tcv_world_cam.orientation) = orientation.cast<float>();
+			camera_calibration.Tcv_world_cam = pose.toXrtPose();
 		} else if (camera.dynamic) {
 			const Pose<double> pose(Map<const Vector<double, Pose<double>::kNumParameters>>(
 			    blocks.dynamic_cameras.at(camera.dynamic_parameter_idx).data()));
 
-			camera_calibration.Tcv_world_cam = toXrtPose(pose);
+			camera_calibration.Tcv_world_cam = pose.toXrtPose();
 		} else {
 			// Held where the solve was told it sits, so it comes back out unchanged.
 			camera_calibration.Tcv_world_cam = camera.Tcv_world_cam;
@@ -1050,7 +855,7 @@ unpackResult(t_constellation_device_id_t device_id,
 
 		KeyframeCalibration keyframe_calibration = {
 		    .timestamp_ns = keyframe.timestamp_ns,
-		    .Tcv_world_device = toXrtPose(pose),
+		    .Tcv_world_device = pose.toXrtPose(),
 		    .velocity_m_s = {},
 		    .camera_samples = {},
 		};
@@ -1065,6 +870,69 @@ unpackResult(t_constellation_device_id_t device_id,
 	}
 
 	return result;
+}
+
+void
+fixupResultAnchorDrift(CalibrationResult &result)
+{
+	// Check if this solve had a fixed origin.
+	for (const auto &camera : result.cameras) {
+		if (!camera.optimized) {
+			// There was a fixed camera, so we have a world origin already.
+			return;
+		}
+	}
+
+	const CameraCalibration *anchor = nullptr;
+	for (const auto &camera : result.cameras) {
+		if (camera.is_2dof) {
+			anchor = &camera;
+			break;
+		}
+	}
+
+	if (anchor == nullptr) {
+		return;
+	}
+
+	/*
+	 * World yaw is a free gauge (gravity only pins Y), so turn the whole
+	 * solution until the anchor faces world +Z.
+	 */
+	const Quaterniond Q_world_anchor = map_quat(anchor->Tcv_world_cam.orientation).cast<double>().normalized();
+	const Vector3d V_world_anchor_forward = Q_world_anchor * Vector3d::UnitZ();
+	const Vector3d V_world_anchor_right = Q_world_anchor * Vector3d::UnitX();
+
+	/*
+	 * Heading is the optical axis on the floor; within ~6 deg of vertical use
+	 * right x down = (-x.z, 0, x.x) instead, which agrees for a pitched camera.
+	 */
+	constexpr double kMinForwardHorizontal = 0.1;
+
+	Vector2<double> heading(V_world_anchor_forward.x(), V_world_anchor_forward.z());
+	if (heading.norm() < kMinForwardHorizontal) {
+		heading = Vector2<double>(-V_world_anchor_right.z(), V_world_anchor_right.x());
+	}
+
+	// Ry(θ) adds θ to a heading ψ = atan2(x, z), so θ = -ψ lands on +Z.
+	const double yaw = -std::atan2(heading.x(), heading.y());
+
+	// About the origin, where the anchor is pinned; gravity stays on Y.
+	xrt_pose correction = XRT_POSE_IDENTITY;
+	map_quat(correction.orientation) = Quaterniond(Eigen::AngleAxisd(yaw, Vector3d::UnitY())).cast<float>();
+
+	for (auto &camera : result.cameras) {
+		// Fixed cameras define the world; never alongside a 2dof one anyway.
+		if (!camera.optimized && !camera.is_2dof) {
+			continue;
+		}
+		math_pose_transform(&correction, &camera.Tcv_world_cam, &camera.Tcv_world_cam);
+	}
+
+	for (auto &keyframe : result.keyframes) {
+		math_pose_transform(&correction, &keyframe.Tcv_world_device, &keyframe.Tcv_world_device);
+		math_quat_rotate_vec3(&correction.orientation, &keyframe.velocity_m_s, &keyframe.velocity_m_s);
+	}
 }
 
 }; // namespace
@@ -1217,6 +1085,15 @@ RigCalibration::pushCameraSample(ConstellationTracker *tracker, const CameraSamp
 		return;
 	}
 
+	size_t camera_index = SIZE_MAX;
+	for (size_t i = 0; i < this->cameras.size(); i++) {
+		if (this->cameras[i].mosaic_idx == sample.mosaic_index &&
+		    this->cameras[i].camera_idx == sample.camera_index) {
+			camera_index = i;
+			break;
+		}
+	}
+
 	for (uint32_t i = 0; i < sample.device_count; i++) {
 		const auto &device_state = sample.device_states[i];
 
@@ -1255,6 +1132,13 @@ RigCalibration::pushCameraSample(ConstellationTracker *tracker, const CameraSamp
 					continue;
 				}
 
+				if (num_points >= points2d.size()) {
+					RS_WARN(this,
+					        "Got too many blobs in observation! This is probably a matching bug.");
+					assert(!"unreachable");
+					break;
+				}
+
 				if constexpr (kOptimizeUndistortedPoints) {
 					points2d[num_points] = blob.center_undistorted;
 				} else {
@@ -1262,8 +1146,6 @@ RigCalibration::pushCameraSample(ConstellationTracker *tracker, const CameraSamp
 				}
 				points3d[num_points] = device->search_model->led_model->leds[index].position;
 				num_points++;
-
-				assert(num_points <= XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE);
 			}
 		}
 
@@ -1280,6 +1162,7 @@ RigCalibration::pushCameraSample(ConstellationTracker *tracker, const CameraSamp
 		    .camera_idx = sample.camera_index,
 
 		    .timestamp_ns = sample.timestamp_ns,
+		    .sequence_id = sample.sequence_id,
 
 		    .Tcv_cam_device_seed = found_pose.Tcv_cam_device,
 
@@ -1290,6 +1173,12 @@ RigCalibration::pushCameraSample(ConstellationTracker *tracker, const CameraSamp
 
 		auto &device_samples = this->getDeviceSamplesLocked(device_id);
 		device_samples.camera_samples.push_back(device_sample);
+
+		// Unknown cameras are still kept, the solve is what reports them.
+		if (camera_index != SIZE_MAX) {
+			this->countCameraSampleLocked(device_samples, camera_index, device_sample.mosaic_idx,
+			                              device_sample.sequence_id);
+		}
 	}
 }
 
@@ -1538,22 +1427,66 @@ RigCalibration::optimize(CalibrationResult &out_result)
 }
 
 bool
-RigCalibration::numSamplesForBestDevice(size_t &out_num_samples) const
+RigCalibration::readyToCalibrate() const
 {
+	constexpr uint32_t kMinPairedSamples = 1500;
+
+	// Only reads the counts kept by pushCameraSample, so it's cheap enough for every camera frame.
+	std::unique_lock<os::Mutex> lock(this->lock);
+
 	if (this->cameras.size() == 0) {
 		assert(false); // This should never happen
 		return false;
 	}
-
-	std::unique_lock<os::Mutex> lock(this->lock);
 
 	t_constellation_device_id_t best_device;
 	if (!this->bestDeviceLocked(best_device)) {
 		return false;
 	}
 
-	out_num_samples = this->device_samples.find(best_device)->second.camera_samples.size();
-	return true;
+	const DeviceSamples &device_samples = this->device_samples.find(best_device)->second;
+	const auto &num_samples_per_camera = device_samples.num_samples_per_camera;
+	const auto &num_samples_pairings = device_samples.num_samples_pairings;
+	const size_t num_cameras = this->cameras.size();
+
+	// Sized on the first camera sample, so empty means nothing has been seen yet.
+	if (num_samples_per_camera.empty()) {
+		return false;
+	}
+
+	// The weakest pairing along the best chain from each camera back to the first camera of its mosaic.
+	std::vector<uint32_t> num_samples_chain_to_root(num_cameras, 0);
+	std::set<size_t> seen_mosaics;
+	for (size_t i = 0; i < num_cameras; i++) {
+		if (seen_mosaics.insert(this->cameras[i].mosaic_idx).second) {
+			// Bounded by the root's own samples, so a lone camera still has to see the device.
+			num_samples_chain_to_root[i] = num_samples_per_camera[i];
+		}
+	}
+
+	// Widest path search, always expanding the unvisited camera with the strongest chain.
+	std::vector<bool> visited(num_cameras, false);
+	for (size_t iteration = 0; iteration < num_cameras; iteration++) {
+		size_t best = SIZE_MAX;
+		for (size_t i = 0; i < num_cameras; i++) {
+			if (!visited[i] &&
+			    (best == SIZE_MAX || num_samples_chain_to_root[i] > num_samples_chain_to_root[best])) {
+				best = i;
+			}
+		}
+		visited[best] = true;
+
+		for (size_t i = 0; i < num_cameras; i++) {
+			uint32_t through_best =
+			    std::min(num_samples_chain_to_root[best], num_samples_pairings[best * num_cameras + i]);
+			num_samples_chain_to_root[i] = std::max(num_samples_chain_to_root[i], through_best);
+		}
+	}
+
+	uint32_t weakest_chain = *std::min_element(num_samples_chain_to_root.begin(), num_samples_chain_to_root.end());
+	RS_TRACE(this, "Weakest camera chain has %u samples, need %u", weakest_chain, kMinPairedSamples);
+
+	return weakest_chain >= kMinPairedSamples;
 }
 
 bool
@@ -1581,10 +1514,7 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 	// Seed with our identity bias.
 	ImuBias<ImuBiasJet> imu_bias = ImuBias<double>().seed();
 
-	/*
-	 * Applied before the grouping below, so a shift large enough to move a sample past a neighbour changes which
-	 * keyframe it lands in, exactly as a real timing error would have.
-	 */
+	// Shift the samples by the camera time offset.
 	for (auto &camera_sample : camera_samples) {
 		camera_sample.timestamp_ns += camera_time_offset_ns;
 	}
@@ -1611,7 +1541,7 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 		                 if (a.mosaic_idx != b.mosaic_idx) {
 			                 return a.mosaic_idx < b.mosaic_idx;
 		                 }
-		                 return a.timestamp_ns < b.timestamp_ns;
+		                 return a.sequence_id < b.sequence_id;
 	                 });
 
 	auto keyframes = std::vector<DeviceKeyframe>();
@@ -1620,6 +1550,7 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 	{ // Construct non-preintegrated keyframes, grouping each mosaic's synchronized exposure together.
 		DeviceKeyframe accumulated_keyframe = DeviceKeyframe{
 		    .timestamp_ns = camera_samples.front().timestamp_ns,
+		    .sequence_id = camera_samples.front().sequence_id,
 		    .preintegration = PreintegratedImuSamples::Identity(),
 		    .camera_samples = {},
 		};
@@ -1631,14 +1562,14 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 			 * always starts a new keyframe no matter how close in time it lands.
 			 */
 			bool same_exposure = camera_sample.mosaic_idx == accumulated_mosaic_idx &&
-			                     std::abs(camera_sample.timestamp_ns - accumulated_keyframe.timestamp_ns) <=
-			                         kKeyframeGroupingToleranceNs;
+			                     camera_sample.sequence_id == accumulated_keyframe.sequence_id;
 
 			if (!same_exposure) {
 				keyframes.push_back(std::move(accumulated_keyframe));
 
 				accumulated_keyframe = DeviceKeyframe{
 				    .timestamp_ns = camera_sample.timestamp_ns,
+				    .sequence_id = camera_sample.sequence_id,
 				    .preintegration = PreintegratedImuSamples::Identity(),
 				    .camera_samples = {},
 				};
@@ -1760,8 +1691,7 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 	}
 
 	/*
-	 * Write the camera and keyframe guesses. The static camera keeps its zero pitch and roll, which is what the
-	 * rest of the seeding is anchored on.
+	 * Write the camera and keyframe guesses. The static camera is seeded from IMU tilt.
 	 */
 	{
 		const SeedSummary seed = seedParameterBlocks(f);
@@ -1784,6 +1714,7 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 	 * live on `f`, which does too.
 	 */
 	PoseManifold pose_manifold;
+	TwoDofPoseManifold two_dof_pose_manifold;
 	PoseWithVelocityManifold pose_velocity_manifold;
 	QuaternionManifold quaternion_manifold;
 
@@ -1792,7 +1723,7 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 	problem_options.loss_function_ownership = ceres::DO_NOT_TAKE_OWNERSHIP;
 
 	ceres::Problem problem(problem_options);
-	f.build(problem, pose_manifold, pose_velocity_manifold, quaternion_manifold);
+	f.build(problem, pose_manifold, two_dof_pose_manifold, pose_velocity_manifold, quaternion_manifold);
 
 	ceres::Solver::Options options{};
 	options.max_num_iterations = 100;
@@ -1855,6 +1786,8 @@ RigCalibration::solveWithCameraTimeOffset(t_constellation_device_id_t device_id,
 	out_result.imu_fitness = evaluateFactorFitness(problem, f.imu_residual_blocks);
 	out_result.camera_fitness = evaluateFactorFitness(problem, f.camera_residual_blocks);
 
+	fixupResultAnchorDrift(out_result);
+
 	return true;
 }
 
@@ -1862,6 +1795,40 @@ DeviceSamples &
 RigCalibration::getDeviceSamplesLocked(t_constellation_device_id_t device_id)
 {
 	return this->device_samples[device_id];
+}
+
+void
+RigCalibration::countCameraSampleLocked(DeviceSamples &device_samples,
+                                        size_t camera_index,
+                                        uint32_t mosaic_idx,
+                                        uint64_t sequence_id)
+{
+	static_assert(XRT_CONSTELLATION_MAX_TRACKING_MOSAICS * XRT_TRACKING_MAX_FRAME_SOURCES <= 64,
+	              "Every camera needs a bit in DeviceSamples::exposure_cameras");
+
+	const size_t num_cameras = this->cameras.size();
+	if (device_samples.num_samples_per_camera.empty()) {
+		device_samples.num_samples_per_camera.resize(num_cameras, 0);
+		device_samples.num_samples_pairings.resize(num_cameras * num_cameras, 0);
+	}
+
+	uint64_t &seen = device_samples.exposure_cameras[{mosaic_idx, sequence_id}];
+	const uint64_t camera_bit = uint64_t(1) << camera_index;
+	if ((seen & camera_bit) != 0) {
+		return; // Already counted for this exposure.
+	}
+
+	device_samples.num_samples_per_camera[camera_index]++;
+
+	// Pair up with every camera that already saw this exposure.
+	for (size_t other = 0; other < num_cameras; other++) {
+		if ((seen & (uint64_t(1) << other)) != 0) {
+			device_samples.num_samples_pairings[camera_index * num_cameras + other]++;
+			device_samples.num_samples_pairings[other * num_cameras + camera_index]++;
+		}
+	}
+
+	seen |= camera_bit;
 }
 
 }; // namespace xrt::tracking::constellation::optimizer::rig_calibration

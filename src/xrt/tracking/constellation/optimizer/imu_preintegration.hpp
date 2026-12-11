@@ -62,15 +62,6 @@ constexpr double kMaxGyroBias = 0.05;
 constexpr double kMinAccelScale = 0.8;
 constexpr double kMaxAccelScale = 1.0 / kMinAccelScale;
 
-/*!
- * Camera samples from the same mosaic closer together than this are treated as one keyframe. Sometimes frame timestamps
- * are a couple microseconds off due to guesswork/interpolation, this groups them together.
- *
- * @todo We should by default group based on sequence_id! However, to make external users more reliable, let's not rely
- *       on that just yet until the infrasturcture for matching sequence ID across multiple cameras is available.
- */
-constexpr time_duration_ns kKeyframeGroupingToleranceNs = U_TIME_1MS_IN_NS;
-
 enum class ImuBiasStateIndex : int
 {
 	AccelBiasX,
@@ -351,12 +342,10 @@ computeImuResidual(const PreintegratedImuSamples &imu_preintegration,
                    const WorldGravity<T> &world_gravity,
                    Vector<T, PreintegratedImuSamples::kNumResiduals> &residual)
 {
-	Quaternion<T> Q_world_device_start;
-	start_T_world_device.getQuaternion(Q_world_device_start);
+	Quaternion<T> Q_world_device_start = start_T_world_device.rotation;
 	auto start_Q_device_world = Q_world_device_start.conjugate();
 
-	Quaternion<T> end_Q_world_device;
-	end_T_world_device.getQuaternion(end_Q_world_device);
+	Quaternion<T> end_Q_world_device = end_T_world_device.rotation;
 
 	Vector3<T> gravity_vector = world_gravity.toVector();
 
@@ -407,6 +396,33 @@ computeImuResidual(const PreintegratedImuSamples &imu_preintegration,
 	residual.template segment<3>(kPoseRotCovIndex) = quat_ln_so3(delta_rotation_error);
 	residual.template segment<3>(kPoseVelCovIndex) =
 	    predicted_start_delta_velocity - corrected_start_delta_velocity;
+}
+
+//! IMU-frame end state at which computeImuResidual is zero.
+inline PoseWithVelocity<double>
+predictImuEndState(const PreintegratedImuSamples &pre,
+                   const PoseWithVelocity<double> &start_T_world_imu,
+                   const ImuBias<double> &start_bias,
+                   const WorldGravity<double> &gravity)
+{
+	const Vector3d d_ba = start_bias.accel_bias - pre.accel_bias_at_integration;
+	const Vector3d d_bg = start_bias.gyro_bias - pre.gyro_bias_at_integration;
+	const Vector3d d_sa = start_bias.accel_scale - pre.accel_scale_at_integration;
+
+	// The same first-order bias corrections computeImuResidual applies.
+	const Quaterniond dR = pre.Q_start_end * quat_exp_so3(Vector3d(pre.J_R_bg * d_bg));
+	const Vector3d dv = pre.delta_velocity + pre.J_v_ba * d_ba + pre.J_v_bg * d_bg + pre.J_v_sa * d_sa;
+	const Vector3d dp = pre.delta_position + pre.J_p_ba * d_ba + pre.J_p_bg * d_bg + pre.J_p_sa * d_sa;
+
+	const Vector3d g = gravity.toVector();
+	const double dt = pre.dt;
+	const Quaterniond &R = start_T_world_imu.rotation;
+
+	PoseWithVelocity<double> end = start_T_world_imu;
+	end.rotation = (R * dR).normalized();
+	end.velocity = start_T_world_imu.velocity + g * dt + R * dv;
+	end.translation = start_T_world_imu.translation + start_T_world_imu.velocity * dt + 0.5 * g * dt * dt + R * dp;
+	return end;
 }
 
 /*
