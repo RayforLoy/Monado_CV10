@@ -1108,14 +1108,24 @@ b_space_overseer_recenter_local_pair(struct xrt_space_overseer *xso,
 
 	/*
 	 * Calculate new offsets for the spaces.
+	 *
+	 * Systems without a driver stage pose (CV10 3DoF: the stage space is an
+	 * overseer-managed null space) have no real floor to stay level with.
+	 * For those, recenter like Meta's lying-down mode: keep the full current
+	 * head orientation, pitch included, instead of projecting the gaze onto
+	 * the floor. The world then tilts to wherever the head is actually
+	 * facing right now. Driver stage systems keep the flat yaw-only reset.
 	 */
-
-	// Project the actual forward ray onto the floor, also when the headset is rolled.
-	const struct xrt_vec3 forward = {0, 0, -1}, up = {0, 1, 0};
-	struct xrt_vec3 gaze;
-	math_quat_rotate_vec3(&rel.pose.orientation, &forward, &gaze);
-	if (gaze.x * gaze.x + gaze.z * gaze.z < 0.0001f) goto err_unlock;
-	math_quat_from_angle_vector(atan2f(-gaze.x, -gaze.z), &up, &rel.pose.orientation);
+	struct u_space *ustage = u_space(uso->base.semantic.stage);
+	bool flat_recenter = !(ustage != NULL && space_is_offset_compatible(ustage));
+	if (flat_recenter) {
+		// Project the actual forward ray onto the floor, also when the headset is rolled.
+		const struct xrt_vec3 forward = {0, 0, -1}, up = {0, 1, 0};
+		struct xrt_vec3 gaze;
+		math_quat_rotate_vec3(&rel.pose.orientation, &forward, &gaze);
+		if (gaze.x * gaze.x + gaze.z * gaze.z < 0.0001f) goto err_unlock;
+		math_quat_from_angle_vector(atan2f(-gaze.x, -gaze.z), &up, &rel.pose.orientation);
+	}
 
 	struct xrt_pose local_offset, local_floor_offset;
 	get_offset_or_ident_read_locked(ulocal, &local_offset);
@@ -1124,7 +1134,7 @@ b_space_overseer_recenter_local_pair(struct xrt_space_overseer *xso,
 	math_pose_invert(&local_offset, &previous_local_inverse);
 	math_pose_invert(&local_floor_offset, &previous_floor_inverse);
 
-	// Take the "flat" rotations and apply to both.
+	// Take the recenter rotations and apply to both.
 	local_offset.orientation = rel.pose.orientation;
 	local_floor_offset.orientation = rel.pose.orientation;
 
@@ -1168,11 +1178,10 @@ b_space_overseer_recenter_local_pair(struct xrt_space_overseer *xso,
 	 * their WebXR sitting-to-standing transform from local-in-stage, so a
 	 * local-only recenter is cancelled out there and the immersive view
 	 * keeps facing the original direction. Keep stage aligned with the new
-	 * local floor (same yaw and XZ, stage height preserved) so the reset
-	 * also takes effect in WebXR. Driver-provided pose stage spaces are
-	 * left alone.
+	 * local floor (same orientation and XZ, stage height preserved) so the
+	 * reset also takes effect in WebXR. Driver-provided pose stage spaces
+	 * are left alone.
 	 */
-	struct u_space *ustage = u_space(uso->base.semantic.stage);
 	if (ustage != NULL && space_is_offset_compatible(ustage)) {
 		struct xrt_pose stage_offset, previous_stage_inverse;
 		get_offset_or_ident_read_locked(ustage, &stage_offset);
