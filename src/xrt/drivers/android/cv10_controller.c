@@ -758,7 +758,8 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
 			out->pose.orientation = pose.aim_orientation;
 			if (!d->kit) {
-				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
+				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone,
+				                          d->phone_aims_from_top_edge, d->aim_pitch_degrees);
 			}
 		}
 	}
