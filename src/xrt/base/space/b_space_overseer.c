@@ -1162,6 +1162,34 @@ b_space_overseer_recenter_local_pair(struct xrt_space_overseer *xso,
 		U_LOG_E("Failed to push event LOCAL_FLOOR!");
 	}
 
+	/*
+	 * CV10/3DoF systems have no driver stage pose: the stage space is an
+	 * overseer-managed null space at the root. Clients such as Wolvic derive
+	 * their WebXR sitting-to-standing transform from local-in-stage, so a
+	 * local-only recenter is cancelled out there and the immersive view
+	 * keeps facing the original direction. Keep stage aligned with the new
+	 * local floor (same yaw and XZ, stage height preserved) so the reset
+	 * also takes effect in WebXR. Driver-provided pose stage spaces are
+	 * left alone.
+	 */
+	struct u_space *ustage = u_space(uso->base.semantic.stage);
+	if (ustage != NULL && space_is_offset_compatible(ustage)) {
+		struct xrt_pose stage_offset, previous_stage_inverse;
+		get_offset_or_ident_read_locked(ustage, &stage_offset);
+		math_pose_invert(&stage_offset, &previous_stage_inverse);
+		stage_offset.orientation = rel.pose.orientation;
+		stage_offset.position.x = rel.pose.position.x;
+		stage_offset.position.z = rel.pose.position.z;
+		update_offset_write_locked(ustage, &stage_offset);
+
+		xse.ref_change.ref_type = XRT_SPACE_REFERENCE_TYPE_STAGE;
+		math_pose_transform(&previous_stage_inverse, &stage_offset, &xse.ref_change.pose_in_previous_space);
+		xret = xrt_session_event_sink_push(events, &xse);
+		if (xret != XRT_SUCCESS) {
+			U_LOG_E("Failed to push event STAGE!");
+		}
+	}
+
 	pthread_rwlock_unlock(&uso->lock);
 
 	return XRT_SUCCESS;
