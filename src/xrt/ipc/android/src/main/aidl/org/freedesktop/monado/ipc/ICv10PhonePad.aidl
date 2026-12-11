@@ -15,7 +15,6 @@ interface ICv10PhonePad {
     void hide();
     void buttons(int buttons);
     void recenter();
-    void swapHands();
     void close();
     void touch(boolean active, float x, float y);
     int activateForWindow(int portraitRotation, boolean preferOverlay);
@@ -27,4 +26,6 @@ interface ICv10PhonePad {
     void gamepad(int mode, in int[] state);
     int gamepadMode();
     boolean pairedPc();
+    // Appended last to keep transaction codes stable for older clients.
+    void swapHands();
 }
