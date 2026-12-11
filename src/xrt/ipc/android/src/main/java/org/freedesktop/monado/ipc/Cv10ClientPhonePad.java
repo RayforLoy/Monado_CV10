@@ -220,6 +220,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                         setTouch(active, x, y, edge);
                     }
                     @Override public void recenter() { send(remote::recenter); }
+                    @Override public void swapHands() { send(remote::swapHands); }
                     @Override public void screenshot() { send(remote::screenshot); }
                     @Override public boolean paired() { return pcAvailable; }
                     @Override public void gamepad(int mode, int[] state) { send(() -> remote.gamepad(mode,state)); }

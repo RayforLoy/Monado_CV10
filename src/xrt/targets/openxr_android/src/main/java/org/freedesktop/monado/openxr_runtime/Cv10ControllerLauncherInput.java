@@ -18,6 +18,11 @@ import java.util.function.Consumer;
 /** CF20 connection and launcher gestures outside the Khronos Simple Controller profile. */
 final class Cv10ControllerLauncherInput {
     private static native void nativeRequestViewRecenter(long timeNs);
+
+    /** Direct view recenter for the phone pad Home long-press (no launcher broadcast). */
+    static void requestViewRecenterNow() {
+        nativeRequestViewRecenter(System.nanoTime());
+    }
     static final String EVENT = "org.freedesktop.monado.cv10.LAUNCHER_CONTROLLER_EVENT";
     private static final String REQUEST = "org.freedesktop.monado.cv10.LAUNCHER_CONTROLLER_REQUEST";
     static final String KIND = "kind";
@@ -171,6 +176,8 @@ final class Cv10ControllerLauncherInput {
         homeStart = 0;
         clearPendingHome();
         if (!ready || !Cv10ControllerRoles.cf20Active(context)) return;
+        // Every long-press Home resets the phone laser together with the view.
+        Cv10PhoneControllerService.requestSharedRecenter();
         if (controllerOnly) {
             recenterGeneration++;
         } else {

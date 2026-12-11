@@ -15,7 +15,7 @@ public final class Cv10PhonePadLayout {
     static final int SCREENSHOT = 16, CONTROL_COUNT = 17;
     private static final int RIGHT_BUTTONS = (1 << A) | (1 << B) | (1 << GRIP_R) | (1 << LATCH_R);
     private static final int LEFT_BUTTONS = (1 << X) | (1 << Y) | (1 << GRIP_L) | (1 << LATCH_L);
-    private static final int COMMON = (1 << JOYSTICK) | (1 << STICK) |
+    private static final int COMMON = (1 << JOYSTICK) | (1 << TRIGGER) | (1 << STICK) |
             (1 << VOLUME) | (1 << HOME) | (1 << SCREENSHOT);
     static final int[] OPTIONAL = {TRIGGER, MENU, STICK, HOME, A, B, X, Y, GRIP_R, LATCH_R, GRIP_L, LATCH_L, SCREENSHOT};
     static final int[] KEY_CHOICES = {-1, TRIGGER, MENU, STICK, HOME, A, B, X, Y, GRIP_R, LATCH_R, GRIP_L, LATCH_L};

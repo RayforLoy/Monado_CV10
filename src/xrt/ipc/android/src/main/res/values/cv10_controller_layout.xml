@@ -11,7 +11,7 @@
     <string name="cv10_pad_latch_r">Grip toggle · R</string>
     <string name="cv10_pad_latch_l">Grip toggle · L</string>
     <string name="cv10_pad_system_volume">System volume</string>
-    <string name="cv10_pad_volume_gestures">Double-tap + drag for volume · Swipe up and hold 2 s to recenter</string>
+    <string name="cv10_pad_volume_gestures">Double-tap + drag for volume · Swipe up and hold 2 s to recenter · Hold Home 1 s to reset view + laser</string>
     <string name="cv10_pad_right">Right hand</string>
     <string name="cv10_pad_left">Left hand</string>
     <string name="cv10_pad_controls">Controls</string>

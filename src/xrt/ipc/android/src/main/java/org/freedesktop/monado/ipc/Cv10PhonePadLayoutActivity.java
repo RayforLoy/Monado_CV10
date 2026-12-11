@@ -87,6 +87,10 @@ public final class Cv10PhonePadLayoutActivity extends Activity {
                 @Override public void button(int bit, boolean down) {}
                 @Override public void touch(boolean active, float x, float y, boolean edge) {}
                 @Override public void recenter() {}
+                @Override public void swapHands() {
+                    org.freedesktop.monado.auxiliary.Cv10ControllerRoles.swapHands(getContext());
+                    selectHand(org.freedesktop.monado.auxiliary.Cv10ControllerRoles.phoneIsRight(getContext()));
+                }
                 @Override public void screenshot() {}
                 @Override public void volume(float fraction) {}
                 @Override public void suspend(boolean value) { setPreviewSuspended(value); }

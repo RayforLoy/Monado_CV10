@@ -65,6 +65,9 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     @Override public synchronized void recenter() {
         if (allowed() && visible) host.recenter(this);
     }
+    @Override public synchronized void swapHands() {
+        if (allowed() && visible) Cv10ControllerRoles.swapHands(context);
+    }
 
     @Override public synchronized void screenshot() {
         if (allowed()) capturePad();

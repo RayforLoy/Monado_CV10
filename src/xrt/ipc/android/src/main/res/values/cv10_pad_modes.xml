@@ -5,6 +5,7 @@
     <string name="pad_xbox">Xbox controller</string>
     <string name="pad_pc">Xbox controller · paired PC</string>
     <string name="pad_close">Close phone controller</string>
+    <string name="pad_swap_hands">Swap left/right hands</string>
     <string name="pad_resume">Continue</string>
     <string name="pad_sleep">Phone controller is closed</string>
     <string name="pad_wake">Double-tap the center to resume</string>

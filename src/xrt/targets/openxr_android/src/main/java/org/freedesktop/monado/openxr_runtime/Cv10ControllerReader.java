@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import org.freedesktop.monado.auxiliary.Cv10ControllerActions;
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
 import org.freedesktop.monado.auxiliary.MonadoView;
 
@@ -36,6 +37,9 @@ public final class Cv10ControllerReader {
     private ToneGenerator tones;
     private long lastCalibrationReport;
     private boolean suppressTrigger;
+    private long cf20HomeSinceNs;
+    private boolean cf20HomeSwallowed;
+    private long cf20HomePulseUntilNs;
     private int lastScreenshotButtons;
     private final Cv10Cf20Mapping mapping;
 
@@ -159,6 +163,9 @@ public final class Cv10ControllerReader {
             Cv10ControllerRoles.noteCf20Report(0);
             calibration.reset();
             suppressTrigger = false;
+            cf20HomeSinceNs = 0;
+            cf20HomeSwallowed = false;
+            cf20HomePulseUntilNs = 0;
             return 0;
         }
         final int mode = Cv10ControllerRoles.mode(context);
@@ -166,6 +173,25 @@ public final class Cv10ControllerReader {
         Cv10ControllerRoles.noteCf20Report(sample.arrivalNs);
         Cv10ControllerReport report = sample.report;
         int buttons = report.buttons & ~mapping.screenshotConsumedKeys();
+        // Hold Home ~1 s to recenter (launcher input owns the gesture): withhold
+        // the Home bit while held so a long press never reaches the client as a
+        // short-press Home. Short presses pulse on release, long ones emit nothing.
+        int cf20HomeOut = 0;
+        if ((buttons & Cv10ControllerReport.HOME) != 0) {
+            if (cf20HomeSinceNs == 0) {
+                cf20HomeSinceNs = sample.arrivalNs;
+            } else if (sample.arrivalNs - cf20HomeSinceNs >= 1_000_000_000L) {
+                cf20HomeSwallowed = true;
+            }
+        } else {
+            if (cf20HomeSinceNs != 0 && !cf20HomeSwallowed) {
+                cf20HomePulseUntilNs = sample.arrivalNs + 64_000_000L;
+            }
+            cf20HomeSinceNs = 0;
+            cf20HomeSwallowed = false;
+            if (sample.arrivalNs < cf20HomePulseUntilNs) cf20HomeOut = Cv10ControllerReport.HOME;
+        }
+        buttons = (buttons & ~Cv10ControllerReport.HOME) | cf20HomeOut;
         boolean trigger = (buttons & Cv10ControllerReport.TRIGGER) != 0;
         if (!trigger) {
             suppressTrigger = false;
@@ -214,7 +240,10 @@ public final class Cv10ControllerReader {
         values[18] = report.touchY;
         values[19] = mode;
         if (values.length >= 23) {
-            values[20] = mapping.buttons(suppressTrigger);
+            int mappedButtons = mapping.buttons(suppressTrigger);
+            mappedButtons = (mappedButtons & ~Cv10ControllerActions.HOME) |
+                    (cf20HomeOut != 0 ? Cv10ControllerActions.HOME : 0);
+            values[20] = mappedButtons;
             final boolean phoneRight = mode != Cv10ControllerRoles.SWAPPED && mode != Cv10ControllerRoles.PHONE_ONLY_LEFT;
             values[21] = Cv10PhoneControllerService.extraButtons(phoneRight);
             values[22] = mapping.curve();

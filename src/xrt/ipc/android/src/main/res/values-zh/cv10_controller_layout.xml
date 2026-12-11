@@ -11,7 +11,7 @@
     <string name="cv10_pad_latch_r">握持切换 · 右</string>
     <string name="cv10_pad_latch_l">握持切换 · 左</string>
     <string name="cv10_pad_system_volume">系统音量</string>
-    <string name="cv10_pad_volume_gestures">双击拖动调音量 · 上拖停 2 秒回正</string>
+    <string name="cv10_pad_volume_gestures">双击拖动调音量 · 上拖停 2 秒回正 · 长按主页键 1 秒重置视角与激光</string>
     <string name="cv10_pad_right">右手布局</string>
     <string name="cv10_pad_left">左手布局</string>
     <string name="cv10_pad_controls">控件</string>

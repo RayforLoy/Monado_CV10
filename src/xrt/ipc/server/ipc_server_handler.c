@@ -980,7 +980,7 @@ cv10_handle_home(volatile struct ipc_client_state *ics)
 	struct b_session *session = (struct b_session *)ics->xs;
 	xrt_result_t result = b_space_overseer_recenter_local_pair(ics->server->xso, ics->xspcs[ics->local_space_index],
 	                                                          ics->xspcs[ics->local_floor_space_index], &session->sink);
-	U_LOG_I("CF20 Home local-space recenter client=%u result=%d", ics->client_state.id, (int)result);
+	U_LOG_I("Home local-space recenter client=%u result=%d", ics->client_state.id, (int)result);
 }
 #endif
 

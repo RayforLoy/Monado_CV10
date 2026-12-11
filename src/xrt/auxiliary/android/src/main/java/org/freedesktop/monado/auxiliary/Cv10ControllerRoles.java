@@ -65,4 +65,13 @@ public final class Cv10ControllerRoles {
         int mode = right ? SWAPPED : AUTO;
         prefs(context).edit().putBoolean("phone", enabled).putInt("phone_hand", hand).putInt("mode", mode).apply();
     }
+
+    /** Realtime left/right swap: dual arrangements trade hands, phone-only modes flip too. */
+    public static void swapHands(Context context) {
+        int mode = storedMode(context);
+        int swapped = mode == PHONE_ONLY ? PHONE_ONLY_LEFT
+                : mode == PHONE_ONLY_LEFT ? PHONE_ONLY
+                : mode == SWAPPED ? AUTO : SWAPPED;
+        save(context, enabled(context), swapped);
+    }
 }

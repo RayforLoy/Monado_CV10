@@ -66,6 +66,18 @@ internal class Cv10PhoneOrientation(private val usePhysicalTopForHeading: Boolea
         return false
     }
 
+    /**
+     * First-sample alignment: keep the phone's current direction instead of
+     * snapping the laser to the view forward. The caller passes the head yaw
+     * in the same convention as [deviceRotation]'s heading, so the yaw offset
+     * is zero and the laser follows the phone in its sensor frame. Pitch and
+     * roll stay gravity-referenced; a long-press Home recenter can redefine
+     * the forward reference at any time.
+     */
+    fun alignInitial(heading: Float) {
+        centerAzimuth = heading
+    }
+
     fun center() {
         if (!hasSample) return
         val top = if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) 0 else 1

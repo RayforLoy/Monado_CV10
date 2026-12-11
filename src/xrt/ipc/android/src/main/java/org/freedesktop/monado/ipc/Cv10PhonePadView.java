@@ -31,6 +31,8 @@ final class Cv10PhonePadView extends FrameLayout {
         default boolean paired() { return false; }
         default int recordingLabel() { return 0; }
         default void toggleRecording() {}
+        /** Realtime swap of the phone controller between the left and right hands. */
+        default void swapHands() {}
     }
 
     private final Cv10XboxFace xbox;
@@ -180,6 +182,10 @@ final class Cv10PhonePadView extends FrameLayout {
                 selectMode(mode);
             });
         }
+        menuButton(R.string.pad_swap_hands, () -> {
+            input.swapHands();
+            selectMode(mode);
+        });
         menuButton(R.string.pad_close, () -> input.suspend(true));
         menuButton(R.string.pad_resume, () -> selectMode(mode));
         updateFace();
