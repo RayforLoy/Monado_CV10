@@ -173,6 +173,7 @@ if (project.hasProperty("sharedStl") && project.getProperty("sharedStl")) {
 
 def cv10ApplicationId = 'org.cv10.monado'
 def cv10LauncherPreview = project.findProperty('cv10LauncherPreview') == 'true'
+def cv10PocketXrLegacyPreview = project.findProperty('cv10PocketXrLegacyPreview') == 'true'
 def cv10KitSdkAssets = project.findProperty('cv10KitSdkAssets')
 def bundledKitAssets = layout.buildDirectory.dir('generated/cv10-kit-sdk-assets')
 if (cv10KitSdkAssets) {
@@ -214,8 +215,8 @@ android {
         minSdkVersion project.sharedMinSdk
         targetSdkVersion project.sharedTargetSdk
 
-        versionCode = 112
-        versionName = '0.1.4-rc.9'
+        versionCode = 117
+        versionName = '0.1.4-rc.14'
 
         println versionName
         println versionCode
@@ -291,7 +292,7 @@ android {
         ]
         flavor.externalNativeBuild.cmake.targets "openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam"
         flavor.buildConfigField "boolean", "inProcess", "false"
-        flavor.manifestPlaceholders += [cv10PocketXrEnabled: 'true']
+        flavor.manifestPlaceholders += [cv10PocketXrEnabled: cv10PocketXrLegacyPreview.toString()]
         flavor.resValue "string", "app_name", "Monado CV10"
     }
 
@@ -349,6 +350,7 @@ aboutLibraries {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
     implementation project(':src:xrt:auxiliary:cardboard')
     implementation project(':src:xrt:auxiliary')
     implementation project(':src:xrt:targets:android_common')

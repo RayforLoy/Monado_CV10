@@ -19,6 +19,7 @@ final class Cv10DisplayPortLink {
     private static final Pattern DP_CONNECTOR = Pattern.compile("card\\d+-DP-\\d+");
     private static final Pattern AUX_DEVICE = Pattern.compile("drm_dp_aux\\d+");
     private static final Pattern TYPE_C_PARTNER = Pattern.compile("port\\d+-partner");
+    private static final Pattern LOCAL_TYPE_C_MODE = Pattern.compile("port\\d+\\.\\d+");
     private static final Pattern PIN_ASSIGNMENT = Pattern.compile("\\[([CDE])\\]");
     private static final int DP_LANE_COUNT_SET = 0x101;
     private static final int DP_LANE0_1_STATUS = 0x202;
@@ -53,6 +54,37 @@ final class Cv10DisplayPortLink {
         Result trained = readTrainedLink(drm, dev);
         if (trained != UNREADABLE) return trained;
         return hasCv10Display ? readPinAssignment(typeC) : UNREADABLE;
+    }
+
+    static boolean hasLocalSourceAltMode(File typeC) {
+        try {
+            File[] localModes = typeC.listFiles((dir, name) -> LOCAL_TYPE_C_MODE.matcher(name).matches());
+            if (localModes == null) return false;
+            for (File mode : localModes) {
+                // The local port's DP SVID and DFP_D bit advertise source capability.
+                // A partner's SVID would only identify the connected accessory.
+                String svid = readLine(new File(mode, "svid"));
+                if (!"ff01".equalsIgnoreCase(svid)) continue;
+                if (isDpSource(readLine(new File(mode, "vdo")))) return true;
+                File[] groups = mode.listFiles((dir, name) -> name.matches("mode\\d+"));
+                if (groups == null) continue;
+                for (File group : groups) {
+                    if (isDpSource(readLine(new File(group, "vdo")))) return true;
+                }
+            }
+        } catch (SecurityException ignored) {
+            // A hidden or unreadable port cannot establish the phone's capability.
+        }
+        return false;
+    }
+
+    private static boolean isDpSource(String vdo) {
+        if (vdo == null) return false;
+        try {
+            return (Long.decode(vdo) & 0x2) != 0;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
     }
 
     private static Result readTrainedLink(File drm, File dev) {

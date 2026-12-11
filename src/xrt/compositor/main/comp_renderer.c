@@ -191,8 +191,12 @@ renderer_wait_queue_idle(struct comp_renderer *r)
 	struct vk_bundle *vk = &r->c->base.vk;
 
 	vk_queue_lock(vk->main_queue);
-	vk->vkQueueWaitIdle(vk->main_queue->queue);
+	VkResult ret = vk->vkQueueWaitIdle(vk->main_queue->queue);
 	vk_queue_unlock(vk->main_queue);
+	if (ret == VK_SUCCESS) {
+		// A successful queue idle also completes the last render submission's fence.
+		r->fenced_buffer = -1;
+	}
 }
 
 static void
@@ -1135,13 +1139,16 @@ comp_renderer_draw(struct comp_renderer *r)
 
 	comp_target_flush(ct);
 
-	comp_target_update_timings(ct);
+	if (!c->is_cv10) {
+		comp_target_update_timings(ct);
+	}
 
 	if (r->acquired_buffer < 0) {
 		// Ensures that renderings are created.
 		renderer_acquire_swapchain_image(r);
 	}
 
+	// CV10 reads feedback once here, after a potentially blocking image acquire and before pose sampling.
 	comp_target_update_timings(ct);
 
 	// Hardcoded for now.

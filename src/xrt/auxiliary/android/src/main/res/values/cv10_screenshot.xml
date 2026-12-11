@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="cv10_video_authorizing">Waiting for recording permission…</string>
+    <string name="cv10_video_consent_required">Allow app playback capture to start recording.</string>
+    <string name="cv10_video_notification">CV10 headset recording</string>
+    <string name="cv10_video_saved_quiet">Video saved. No recordable app audio was detected.</string>
+    <string name="cv10_audio_route_unavailable">Could not switch VR audio. Open Shizuku and re-enter VR.</string>
+    <string name="cv10_audio_restore_needed">Start Shizuku to finish restoring the pre-VR audio output.</string>
+    <string name="cv10_refresh_start_needed">Start and authorize Shizuku before opening VR to apply session boost.</string>
     <string name="cv10_capture_unavailable">No CV10 image to capture</string>
     <string name="cv10_capture_saved">CV10 screenshot saved</string>
     <string name="cv10_capture_failed">Could not save CV10 screenshot</string>

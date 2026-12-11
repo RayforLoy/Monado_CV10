@@ -18,101 +18,82 @@ internal data class Cv10PhoneRotation(val x: Float, val y: Float, val z: Float, 
     )
 }
 
-/** Resolves phone motion to rightward yaw and upward pitch relative to the last center. */
-internal class Cv10PhoneOrientation(private val usePhysicalTopForHeading: Boolean = false) {
+/** Resolves the phone's aim and grip from its sensor quaternion and last heading calibration. */
+internal class Cv10PhoneOrientation {
     private val matrix = FloatArray(9)
     private val sensorQuaternion = FloatArray(4)
-    private var centerAzimuth = 0f
-    private val forward = FloatArray(3)
-    private val right = FloatArray(2)
-    private val up = FloatArray(3)
-    private var axis = 2
-    private var sign = -1f
+    private val rotationVector = FloatArray(4)
+    private var worldFromSensor = enuToXr
     private var rotation = Surface.ROTATION_0
 
     var hasSample = false
         private set
-    var yaw = 0f
+    var armUsesTopEdge = false
         private set
-    var pitch = 0f
-        private set
-    val armUsesTopEdge: Boolean
-        get() = axis != 2
 
     fun reset() {
         hasSample = false
-        yaw = 0f
-        pitch = 0f
     }
 
     /** Returns true when the sample starts a new calibration. */
     fun update(values: FloatArray, displayRotation: Int): Boolean {
-        SensorManager.getRotationMatrixFromVector(matrix, values)
         SensorManager.getQuaternionFromVector(sensorQuaternion, values) // Android orders this as WXYZ.
-        if (!hasSample || rotation != displayRotation) {
-            hasSample = true
-            rotation = displayRotation
-            center()
-            return true
-        }
-        val x = sign * matrix[axis]
-        val y = sign * matrix[axis + 3]
-        val z = sign * matrix[axis + 6]
-        val horizontal = right[0] * x + right[1] * y
-        val vertical = up[0] * x + up[1] * y + up[2] * z
-        val depth = forward[0] * x + forward[1] * y + forward[2] * z
-        yaw = atan2(horizontal, depth)
-        pitch = atan2(vertical, hypot(horizontal, depth))
-        return false
+        val needsCenter = !hasSample || rotation != displayRotation
+        hasSample = true
+        rotation = displayRotation
+        return needsCenter
+    }
+
+    /** Compute the rotation matrix and top-edge flag from the latest quaternion. */
+    private fun computeMatrix() {
+        // Only centering needs the matrix. Convert Android's WXYZ quaternion to a rotation vector.
+        rotationVector[0] = sensorQuaternion[1]
+        rotationVector[1] = sensorQuaternion[2]
+        rotationVector[2] = sensorQuaternion[3]
+        rotationVector[3] = sensorQuaternion[0]
+        SensorManager.getRotationMatrixFromVector(matrix, rotationVector)
+
+        val top = if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) 0 else 1
+        // Use the top edge of a flat phone and the back of an upright phone.
+        armUsesTopEdge = abs(matrix[top + 6]) < abs(matrix[8])
     }
 
     /**
      * First-sample alignment: keep the phone's current direction instead of
-     * snapping the laser to the view forward. The caller passes the head yaw
-     * in the same convention as [deviceRotation]'s heading, so the yaw offset
-     * is zero and the laser follows the phone in its sensor frame. Pitch and
-     * roll stay gravity-referenced; a long-press Home recenter can redefine
-     * the forward reference at any time.
+     * snapping the laser to the view forward. The yaw offset is zero, so the
+     * laser follows the phone in its sensor frame. Pitch and roll stay
+     * gravity-referenced; a long-press Home recenter can redefine the
+     * forward reference at any time.
      */
-    fun alignInitial(heading: Float) {
-        centerAzimuth = heading
+    fun alignInitial() {
+        if (!hasSample) return
+        computeMatrix()
+        worldFromSensor = enuToXr
     }
 
-    fun center() {
+    fun center(heading: Float) {
         if (!hasSample) return
+        computeMatrix()
+
         val top = if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) 0 else 1
-        // Use the top edge of a flat phone and the back of an upright phone.
-        if (abs(matrix[top + 6]) < abs(matrix[8])) {
-            axis = top
-            sign = if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_180) -1f else 1f
-        } else {
-            axis = 2
-            sign = -1f
-        }
-        for (i in forward.indices) forward[i] = sign * matrix[3 * i + axis]
+        val axis = if (armUsesTopEdge) top else 2
+        val sign = if (armUsesTopEdge && rotation != Surface.ROTATION_90 && rotation != Surface.ROTATION_180) 1f else -1f
         // The device's +Y is the physical top in natural orientation, even if the pad UI is rotated.
         // Near vertical its azimuth is unstable, so use the more horizontal reference selected above.
-        centerAzimuth = if (usePhysicalTopForHeading && hypot(matrix[1], matrix[4]) >= MIN_TOP_HEADING_PROJECTION) {
+        val centerAzimuth = if (hypot(matrix[1], matrix[4]) >= MIN_TOP_HEADING_PROJECTION) {
             atan2(-matrix[1], matrix[4])
         } else {
-            atan2(-forward[0], forward[1])
+            atan2(-(sign * matrix[axis]), sign * matrix[axis + 3])
         }
-        val horizontalLength = hypot(forward[0], forward[1])
-        right[0] = forward[1] / horizontalLength
-        right[1] = -forward[0] / horizontalLength
-        up[0] = right[1] * forward[2]
-        up[1] = -right[0] * forward[2]
-        up[2] = horizontalLength
-        yaw = 0f
-        pitch = 0f
+        val halfYaw = (heading - centerAzimuth) * 0.5f
+        val worldYaw = Cv10PhoneRotation(0f, sin(halfYaw), 0f, cos(halfYaw))
+        worldFromSensor = worldYaw * enuToXr
     }
 
     /** World ENU -> XR (east/up/south), with a yaw-only calibration. */
-    fun deviceRotation(heading: Float): Cv10PhoneRotation {
-        val halfYaw = (heading - centerAzimuth) * 0.5f
-        val worldYaw = Cv10PhoneRotation(0f, sin(halfYaw), 0f, cos(halfYaw))
+    fun deviceRotation(): Cv10PhoneRotation {
         val sensor = Cv10PhoneRotation(sensorQuaternion[1], sensorQuaternion[2], sensorQuaternion[3], sensorQuaternion[0])
-        return worldYaw * enuToXr * sensor
+        return worldFromSensor * sensor
     }
 
     fun grip(device: Cv10PhoneRotation) = device * displayAxes[rotation]

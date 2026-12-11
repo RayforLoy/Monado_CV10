@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="cv10_video_authorizing">等待录屏授权…</string>
+    <string name="cv10_video_consent_required">需允许录制应用播放的音频才能开始录屏。</string>
+    <string name="cv10_video_notification">CV10 头显录屏</string>
+    <string name="cv10_video_saved_quiet">录像已保存，未检测到可录制的应用声音</string>
+    <string name="cv10_audio_route_unavailable">未能切换 VR 音频输出。请打开 Shizuku 后重新进入 VR。</string>
+    <string name="cv10_audio_restore_needed">请启动 Shizuku，完成退出 VR 后的音频输出恢复。</string>
+    <string name="cv10_refresh_start_needed">请先启动并授权 Shizuku，再进入 VR，以启用会话高刷。</string>
     <string name="cv10_capture_unavailable">当前没有可截图的 CV10 画面</string>
     <string name="cv10_capture_saved">已保存 CV10 截图</string>
     <string name="cv10_capture_failed">无法保存 CV10 截图</string>

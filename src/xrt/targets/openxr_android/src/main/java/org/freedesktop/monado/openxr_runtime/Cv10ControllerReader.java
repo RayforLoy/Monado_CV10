@@ -156,9 +156,9 @@ public final class Cv10ControllerReader {
         return java.util.Objects.equals(saved, address);
     }
 
-    /** Returns zero without an input report; otherwise returns the local monotonic receipt time. */
-    public long read(float[] values, long[] poseTimes, float[] quaternions) {
-        Cv10ControllerLink.Sample sample = poseQueue.drain(poseTimes, quaternions);
+    /** Waits for a BLE update or the settings refresh interval, then returns the last fresh receipt time. */
+    public long read(float[] values, long[] poseTimes, float[] quaternions) throws InterruptedException {
+        Cv10ControllerLink.Sample sample = poseQueue.awaitAndDrain(poseTimes, quaternions);
         if (sample == null || sample.report == null || System.nanoTime() - sample.arrivalNs > REPORT_TIMEOUT_NS) {
             Cv10ControllerRoles.noteCf20Report(0);
             calibration.reset();

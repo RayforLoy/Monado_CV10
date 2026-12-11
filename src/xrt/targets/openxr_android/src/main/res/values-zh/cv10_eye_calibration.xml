@@ -1,0 +1,19 @@
+<resources>
+    <string name="cv10_eye_title">软件眼点校准</string>
+    <string name="cv10_eye_help">可切换华为预设与已保存的控制点配置。修改后退出全部 XR 应用，等运行时通知关闭，再打开 XR 应用。</string>
+    <string name="cv10_eye_factory">使用华为预设</string>
+    <string name="cv10_eye_saved">使用已保存配置</string>
+    <string name="cv10_eye_editor">编辑控制点</string>
+    <string name="cv10_eye_import">导入 .cv10 配置</string>
+    <string name="cv10_eye_export">导出 .cv10 配置</string>
+    <string name="cv10_eye_save">保存并应用</string>
+    <string name="cv10_eye_undo">撤回</string>
+    <string name="cv10_eye_editor_hint">点选位置后拖动。双眼显示棋盘格，右眼横向镜像。</string>
+    <string name="cv10_eye_pad">拖动此处移动选中的点</string>
+    <string name="cv10_eye_point_index">第 %1$d 行，第 %2$d 列</string>
+    <string name="cv10_eye_point_readout">第 %1$d 行，第 %2$d 列 · 横向 %3$.1f%% · 纵向 %4$.1f%%</string>
+    <string name="cv10_eye_reenter">退出全部 XR 应用，等运行时通知关闭，再打开 XR 应用。</string>
+    <string name="cv10_eye_connect">请先连接 CV10，再预览校准图。</string>
+    <string name="cv10_eye_invalid">无法读取有效的 .cv10 校准配置。</string>
+    <string name="cv10_eye_file_error">无法写入校准配置。</string>
+</resources>

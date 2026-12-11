@@ -13,6 +13,7 @@ import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /** Reports the DisplayPort link state in Monado CV10. */
 public final class Cv10DisplayPortDiagnostics {
@@ -24,6 +25,13 @@ public final class Cv10DisplayPortDiagnostics {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private Cv10DisplayPortDiagnostics() {}
+
+    public static void inspectSourceCapability(Consumer<Boolean> onResult) {
+        WORKER.execute(() -> {
+            boolean advertised = Cv10DisplayPortLink.hasLocalSourceAltMode(TYPE_C);
+            MAIN.post(() -> onResult.accept(advertised));
+        });
+    }
 
     public static void showStatus(Activity activity) {
         AlertDialog dialog =

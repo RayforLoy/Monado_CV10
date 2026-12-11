@@ -34,7 +34,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
     private var firstSensorNs = 0L
     private var sensorSamples = 0
     private var worstDeliveryNs = 0L
-    private val orientation = Cv10PhoneOrientation(usePhysicalTopForHeading = true)
+    private val orientation = Cv10PhoneOrientation()
     private var owner: Any? = null
     private var rotation = 0
     private var heading = 0f
@@ -205,12 +205,14 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
 
     @Synchronized private fun center() {
         centerEpoch = (centerEpoch + 1) and 0xffff
-        orientation.center()
         val head = Cv10SimulationSettings.head
         if (head != null && System.nanoTime() - head.ns in 0..500_000_000L && head.hasHeading()) {
             heading = head.yaw()
         }
-        if (orientation.hasSample) publish()
+        if (orientation.hasSample) {
+            orientation.center(heading)
+            publish()
+        }
     }
 
     /** Reset requested by another controller's long-press Home: laser only here, view is handled by the caller. */
@@ -225,7 +227,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
         if (head != null && System.nanoTime() - head.ns in 0..500_000_000L && head.hasHeading()) {
             heading = head.yaw()
         }
-        orientation.alignInitial(heading)
+        orientation.alignInitial()
         Log.i("Cv10PhoneController", "Initial laser aligned to phone direction heading=" + heading)
         if (orientation.hasSample) publish()
     }
@@ -262,7 +264,7 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
     }
 
     private fun publish(sampleTime: Long = System.nanoTime()) {
-        val device = orientation.deviceRotation(heading)
+        val device = orientation.deviceRotation()
         pose = Pose(sampleTime, orientation.aim(device), orientation.grip(device), centerEpoch,
                     orientation.armUsesTopEdge)
     }
