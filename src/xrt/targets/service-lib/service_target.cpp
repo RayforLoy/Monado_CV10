@@ -18,6 +18,7 @@
 #include "server/ipc_server_mainloop_android.h"
 #include "util/u_logging.h"
 
+#include <android/log.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 
@@ -206,6 +207,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_freedesktop_monado_openxr_1runtime_Cv10ControllerLauncherInput_nativeRequestViewRecenter(JNIEnv *, jclass, jlong time_ns)
 {
 	android_globals_set_cv10_home_time_ns(time_ns);
+	__android_log_print(ANDROID_LOG_INFO, "MonadoCV10", "Home recenter requested t=%lld", (long long)time_ns);
 	U_LOG_I("Home requested local-space recenter");
 }
 

@@ -26,6 +26,7 @@
 #include "xrt/xrt_results.h"
 
 #ifdef XRT_OS_ANDROID
+#include <android/log.h>
 #include "android/android_globals.h"
 #include "b_session.h"
 #include "b_space_overseer.h"
@@ -967,11 +968,19 @@ cv10_handle_home(volatile struct ipc_client_state *ics)
 	ics->cv10_last_home_ns = request;
 	os_mutex_lock(&ics->server->global_state.lock);
 	bool primary = ics->server_thread_index == ics->server->global_state.active_client_index;
-	bool applicable = primary && ics->client_state.session_active && !ics->client_state.session_overlay;
+	// Wolvic runs as an overlay session and is never the primary client, yet it
+	// is the focused, visible app the user is looking at. Recenter the spaces
+	// of every focused + active client instead of only the primary non-overlay.
+	bool applicable = ics->client_state.session_focused && ics->client_state.session_active;
 	os_mutex_unlock(&ics->server->global_state.lock);
 	int64_t age = os_monotonic_get_ns() - request;
 	if (!applicable || age < 0 || age > 1000000000 || ics->xs == NULL ||
 	    ics->local_space_index >= IPC_MAX_CLIENT_SPACES || ics->local_floor_space_index >= IPC_MAX_CLIENT_SPACES) {
+		__android_log_print(ANDROID_LOG_INFO, "MonadoCV10",
+		                    "Home recenter skipped client=%u primary=%d active=%d focused=%d overlay=%d age_ms=%.1f xs=%p",
+		                    ics->client_state.id, primary, ics->client_state.session_active,
+		                    ics->client_state.session_focused, ics->client_state.session_overlay,
+		                    (double)age * 1e-6, (void *)ics->xs);
 		U_LOG_I("CF20 Home skipped client=%u primary=%d active=%d age_ms=%.1f", ics->client_state.id,
 		        primary, ics->client_state.session_active, (double)age * 1e-6);
 		return;
@@ -980,6 +989,8 @@ cv10_handle_home(volatile struct ipc_client_state *ics)
 	struct b_session *session = (struct b_session *)ics->xs;
 	xrt_result_t result = b_space_overseer_recenter_local_pair(ics->server->xso, ics->xspcs[ics->local_space_index],
 	                                                          ics->xspcs[ics->local_floor_space_index], &session->sink);
+	__android_log_print(ANDROID_LOG_INFO, "MonadoCV10", "Home local-space recenter client=%u result=%d",
+	                    ics->client_state.id, (int)result);
 	U_LOG_I("Home local-space recenter client=%u result=%d", ics->client_state.id, (int)result);
 }
 #endif
