@@ -95,7 +95,7 @@ public final class ParallaxVisualProbe {
     public static Result live(UsbManager usb, UsbDevice device, VideoInput video,
                               Runnable ready)
             throws IOException, InterruptedException {
-        return live(usb, device, video, ready, null, null, null, null);
+        return live(usb, device, video, ready, null, null, null, null, null);
     }
 
     static void runRuntime(UsbManager usb, UsbDevice device, VideoInput video, Consumer<String> progress,
@@ -164,7 +164,7 @@ public final class ParallaxVisualProbe {
                 if (hands != null) hands.runtime = runtime;
                 if (runtime != null) optical = hands;
                 if (hands != null) PlaneSetup.connect(runtime,hands,calibration.data,template);
-                return track(parameters, video, motion, imuCount, imuTime, imuArrival, gyro, ready, runtime, progress, hands);
+                return track(parameters, video, motion, imuCount, imuTime, imuArrival, gyro, ready, runtime, progress, hands, slamQueue);
             } finally {
                 if (template != null) PlaneSetup.disconnect(runtime);
                 if (runtime != null) optical = null;
@@ -180,7 +180,8 @@ public final class ParallaxVisualProbe {
 
     private static Result track(byte[] parameters, VideoInput video, Future<?> motion,
                                 AtomicInteger imuCount, AtomicLong imuTime, AtomicLong imuArrival, GyroTrace gyro,
-                                Runnable ready, ParallaxRuntimePose runtime, Consumer<String> progress, OpticalHands hands)
+                                Runnable ready, ParallaxRuntimePose runtime, Consumer<String> progress, OpticalHands hands,
+                                LinkedBlockingQueue<Object> slamQueue)
             throws IOException, InterruptedException {
         int seconds = runtime == null ? LIVE_SECONDS : 0;
         var pending = new ArrayBlockingQueue<Frame>(2);
