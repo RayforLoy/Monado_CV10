@@ -125,7 +125,6 @@ public final class Cv10KitTrackingService extends Service
     private static volatile boolean handsUnavailable;
     private static volatile String status = "OpenXR locator tracking is stopped.";
     private static volatile TimedPose latest;
-    private static volatile ParallaxRuntimePose parallaxPoseShared;
     private static volatile boolean trackingHands;
     private static volatile HandInput leftInput, rightInput;
     private static volatile TimedPose leftPose, rightPose;
@@ -2392,7 +2391,6 @@ public final class Cv10KitTrackingService extends Service
     private final AtomicReference<Cv10KitReport.StereoFrame> stereo = new AtomicReference<>();
     private Cv10KitCamera camera;
     private Cv10KitV4l2 v4l2;
-    private boolean v4l2Failed = true; // X4000: probing /dev/video wedges raw UVC; skip it
     private UsbDevice kit;
     private Thread worker;
     private volatile String cameraFailure;
@@ -2862,16 +2860,6 @@ public final class Cv10KitTrackingService extends Service
      * Called reflectively by the native prober at OpenXR session start so the
      * runtime can prefer 6DoF controllers without a manual UI tap.
      */
-    /** Seamless-connect entry used by the app/home/USB receiver: the
-     *  capability probe itself requests USB permission and auto-starts the
-     *  locator worker with hands when the kit is present and permitted. */
-    static void autoStart(Context context) {
-        try {
-            sixDofCapable(context);
-        } catch (Throwable ignored) {
-        }
-    }
-
     static boolean sixDofCapable(Context context) {
         if (handsUnavailable) { Log.i("CV10_6DOF_PROBE", "false: handsUnavailable"); return false; }
         boolean slam = Cv10KitSlam.available(context), hands = Cv10KitHands.configured(context);
@@ -2972,23 +2960,43 @@ public final class Cv10KitTrackingService extends Service
 
     static String status() { return status; }
 
+    /**
+     * Seamless-connect entry used by the home activity, the application start
+     * hook and the USB receiver: when the 12D1:3A09 kit is attached, start (or
+     * upgrade to) the hands worker. A missing USB permission (dropped on every
+     * reinstall) triggers the system permission dialog instead of silently
+     * staying 3DoF. No-op when a hands worker is already running.
+     */
+    static void autoStart(Context context) {
+        if (context == null || handsRequested()) return;
+        UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        if (usb == null) return;
+        for (UsbDevice device : usb.getDeviceList().values()) {
+            if (device.getVendorId() != Cv10KitReport.VENDOR_ID ||
+                    device.getProductId() != Cv10KitReport.PRODUCT_ID) continue;
+            if (!usb.hasPermission(device)) {
+                requestUsbPermission(context, usb, device);
+                return;
+            }
+            try {
+                Log.i("CV10_6DOF_PROBE", "autoStart requesting hands worker");
+                context.startForegroundService(new Intent(context, Cv10KitTrackingService.class)
+                        .putExtra(UsbManager.EXTRA_DEVICE, device)
+                        .putExtra(EXTRA_HANDS, true));
+            } catch (RuntimeException failure) {
+                Log.i("Cv10KitAutoStart", "autoStart failed: " + failure.getMessage());
+            }
+            return;
+        }
+    }
+
     private static boolean fresh(TimedPose sample, long now) {
         return sample != null && sample.timeNs <= now && now - sample.timeNs <= STALE_NS;
     }
 
     static long readPose(float[] out) {
         TimedPose sample = latest;
-        if (!trackingRequested() || !fresh(sample, System.nanoTime())) {
-            // SLAM (libarvr_slam) yields no pose on this device; fall back to
-            // the Parallax odometry pose so head translation still reaches
-            // apps instead of the orientation-only IMU fallback.
-            ParallaxRuntimePose visual = parallaxPoseShared;
-            if (trackingRequested() && visual != null) {
-                long t = visual.read(out, System.nanoTime());
-                if (t != 0) return t;
-            }
-            return 0;
-        }
+        if (!trackingRequested() || !fresh(sample, System.nanoTime())) return 0;
         Cv10KitReport.HmdPose pose = sample.pose;
         out[0] = pose.x;
         out[1] = pose.y;
@@ -3936,12 +3944,6 @@ public final class Cv10KitTrackingService extends Service
         return span > 1e-3f ? Math.min(1f, (raw - deadzone) / span) : 1f;
     }
 
-    // Home long-press gesture state, CF20-aligned (see readHand): per hand
-    // Home long-press gesture state, per hand (readHand alternates L/R).
-    private static final long[] homeSinceNs = new long[2];
-    private static final boolean[] homeFired = new boolean[2];
-    private static long[] homePulseUntilNs = new long[2];
-
     static long readHand(boolean right, float[] out, long[] poseTimestamp) {
         HandInput input = right ? rightInput : leftInput;
         long now = System.nanoTime();
@@ -4719,30 +4721,7 @@ public final class Cv10KitTrackingService extends Service
             out[11] = kitAnalog(input.data.grip, KIT_GRIP_DEADZONE, right, false);
             out[12] = input.data.stickX;
             out[13] = tune.stickYInvert ? 1f - input.data.stickY : input.data.stickY;
-            // Home gesture aligned with CF20/phone: while held the HOME bit
-            // (0x02 in the kit mask) is withheld; a long press fires the
-            // native view recenter and emits nothing, a short press pulses
-            // on release.
-            int kitButtons = input.data.buttons;
-            int hi = right ? 1 : 0;
-            if ((kitButtons & 0x02) != 0) {
-                if (homeSinceNs[hi] == 0) {
-                    homeSinceNs[hi] = now;
-                } else if (!homeFired[hi] && now - homeSinceNs[hi] > 600_000_000L) {
-                    homeFired[hi] = true;
-                    Cv10ControllerLauncherInput.requestViewRecenterNow();
-                    Log.i("Cv10KitTracking", "long-press HOME recentered view");
-                }
-                kitButtons &= ~0x02;
-            } else {
-                if (homeSinceNs[hi] != 0 && !homeFired[hi]) {
-                    homePulseUntilNs[hi] = now + 200_000_000L;
-                }
-                homeSinceNs[hi] = 0;
-                homeFired[hi] = false;
-                if (now < homePulseUntilNs[hi]) kitButtons |= 0x02;
-            }
-            out[14] = kitButtons;
+            out[14] = input.data.buttons;
             // 0x22 bit0 is a grip/contact state, not the trigger: in the motion3/motion4
             // captures (pushing the hand back and forth, no trigger press) it stays high for
             // 34-44% of the samples. Pack it for diagnostics but do NOT let native turn it
@@ -5073,7 +5052,7 @@ public final class Cv10KitTrackingService extends Service
                         : "Hand tracker loaded. Starting external Y8 camera…";
                 Log.i("CV10_6DOF_PROBE", "entering track loop: slam=" + (slam != null) + " hands=" + (hands != null));
                 main.post(() -> startCamera(job));
-                track(hid, slam, hands, blobDetector, cameras, imu);
+                track(hid, slam, hands, blobDetector);
                 usbRetryCount = 0;
             }
         } catch (InterruptedException stopped) {
@@ -5224,9 +5203,7 @@ public final class Cv10KitTrackingService extends Service
     }
 
     private void track(Cv10KitHid hid, Cv10KitSlam slam, Cv10KitHands hands,
-            Cv10KitBlobDetector blobDetector,
-            Cv10KitCalibration.CameraCalibration[] cameras,
-            Cv10KitCalibration.ImuCalibration imu) throws IOException {
+            Cv10KitBlobDetector blobDetector) throws IOException {
         long lastHidArrival = System.nanoTime(), lastStereoArrival = lastHidArrival;
         long lastImu = 0, lastStereo = 0, offset = 0, lastPoseTime = 0;
         long handFrameTime = 0;
@@ -5244,89 +5221,11 @@ public final class Cv10KitTrackingService extends Service
         // orientations (HAND_IMU fallback). Only optical translation (SLAM/PnP) is lost.
         // Killing the worker here used to clear trackingHands and grey out both controllers.
         boolean cameraOk = true;
-        long lastCameraRestartNs = 0;
         // Keep the locator's own orientation whenever hands are requested: a SLAM session can
         // open successfully and still never return a valid pose, in which case the hand SDK must
         // be fed with the synthesized pose instead of waiting on SLAM forever.
         RigOrientation rig = hands != null ? new RigOrientation() : null;
         if (rig != null) rig.configureImuCalibration(headImuCal, tune.imuCalibrate);
-        // Parallax odometry fallback for the head pose (used by readPose when
-        // the SLAM module yields nothing on this device).
-        StereoOdometry odometry = null;
-        GyroTrace gyroTrace = null;
-        ParallaxRuntimePose parallaxPose = null;
-        try {
-            boolean opencvOk = org.opencv.android.OpenCVLoader.initLocal();
-            Log.i("Cv10KitTracking", "parallax odometry init opencv=" + opencvOk);
-            if (opencvOk) {
-                byte[] odomParameters = Cv10KitSlamParameters.encode(cameras, imu);
-                parallaxPose = new ParallaxRuntimePose(ParallaxRuntimePose.DEFAULT_EYE_HEIGHT_M, true);
-                gyroTrace = new GyroTrace(odomParameters, parallaxPose::publish);
-                odometry = new StereoOdometry(odomParameters);
-                parallaxPoseShared = parallaxPose;
-            }
-        } catch (IOException | RuntimeException | LinkageError failure) {
-            Log.w("Cv10KitTracking", "parallax odometry unavailable", failure);
-            odometry = null;
-            gyroTrace = null;
-            parallaxPose = null;
-        }
-        final AtomicReference<Cv10KitReport.StereoFrame> pendingLong = new AtomicReference<>();
-        final StereoOdometry odometryFinal = odometry;
-        final GyroTrace gyroFinal = gyroTrace;
-        if (odometryFinal != null && gyroFinal != null) {
-            Thread odomThread = new Thread(() -> {
-                boolean tracking = false;
-                int index = 0;
-                int failStreak = 0;
-                int solvedCount = 0;
-                long lastOdomLogNs = 0;
-                while (!Thread.currentThread().isInterrupted()) {
-                    Cv10KitReport.StereoFrame f = pendingLong.getAndSet(null);
-                    if (f == null) {
-                        try {
-                            Thread.sleep(2);
-                        } catch (InterruptedException e) {
-                            return;
-                        }
-                        continue;
-                    }
-                    try {
-                        if (!tracking) {
-                            if (index % 5 == 3) {
-                                odometryFinal.considerKeyframe(index, f.camera0, f.camera1);
-                            }
-                            if (index + 1 >= 15 && odometryFinal.landmarkCount() >= 24) {
-                                tracking = true;
-                            }
-                        } else if ((index & 1) == 0) {
-                            StereoOdometry.Pose visualPose = odometryFinal.pose(f.camera0);
-                            if (visualPose != null) {
-                                failStreak = 0;
-                                solvedCount++;
-                                gyroFinal.visual(f.frame.deviceNs, visualPose);
-                            } else if (++failStreak > 60) {
-                                odometryFinal.resetMap();
-                                tracking = false;
-                                index = 0;
-                                failStreak = 0;
-                            }
-                        }
-                    } catch (RuntimeException failure) {
-                        return;
-                    }
-                    if (System.nanoTime() - lastOdomLogNs > 2_000_000_000L) {
-                        lastOdomLogNs = System.nanoTime();
-                        Log.i("CV10_ODOM", "tracking=" + tracking
-                                + " landmarks=" + odometryFinal.landmarkCount()
-                                + " solved=" + solvedCount + " failStreak=" + failStreak);
-                    }
-                    index++;
-                }
-            }, "CV10 odometry");
-            odomThread.setDaemon(true);
-            odomThread.start();
-        }
         Cv10KitReport.StereoFrame frame = null;
         Cv10KitReport.StereoFrame handPending = null;
         byte[] handPendingHead = null;
@@ -5369,27 +5268,12 @@ public final class Cv10KitTrackingService extends Service
                 offset = lastImu == 0 ? observed : Math.min(observed, offset + (head.deviceNs - lastImu) / 1000);
                 if (slam != null) slam.push(head);
                 if (rig != null) rig.integrate(head);
-                if (parallaxPose != null) parallaxPose.observe(head.deviceNs, arrival);
-                if (gyroFinal != null) gyroFinal.imu(head.deviceNs, head.gx, head.gy, head.gz);
                 lastImu = head.deviceNs;
                 lastHidArrival = arrival;
             } else if (head != null && lastImu - head.deviceNs > STALE_NS) {
                 throw new IOException("Locator IMU clock restarted. Start locator tracking again.");
             }
             if (!cameraOk) {
-                // The raw UVC stream wedges after ~30 s on this device; retry
-                // opening it (throttled) instead of degrading forever.
-                if (arrival - lastCameraRestartNs > 5_000_000_000L) {
-                    lastCameraRestartNs = arrival;
-                    closeCamera();
-                    cameraFailure = null;
-                    startCamera(Thread.currentThread());
-                    if (cameraFailure == null) {
-                        cameraOk = true;
-                        lastStereoArrival = arrival;
-                        Log.i("CV10_6DOF_PROBE", "camera restarted");
-                    }
-                }
                 // HID-only fallback: publish a live 3DoF head from the locator IMU so the
                 // head-linked synthetic grips and HAND_IMU controllers keep moving. No absolute
                 // translation is available without the camera, so keep the nominal eye height.
@@ -5413,7 +5297,6 @@ public final class Cv10KitTrackingService extends Service
             if (frame == null || frame.frame.deviceNs > lastImu) continue;
             if (frame.frame.deviceNs > lastStereo) {
                 if (slam != null) slam.push(frame);
-                if (frame.frame.frameMarker == 0) pendingLong.set(frame);
                 lastStereo = frame.frame.deviceNs;
                 lastStereoArrival = arrival;
                 lastCameraFrameNs = arrival;
@@ -5889,27 +5772,11 @@ public final class Cv10KitTrackingService extends Service
             return;
         }
         // Some Camera HALs never list the kit's UVC interface although the kernel binds
-        // uvcvideo to it. Read the capture node directly in that case; where the
-        // node is not app-openable (stock SELinux), fall back to raw UVC over the
-        // app-owned USB connection (Cv10KitCamera's no-Camera2 path). Once V4L2
-        // has failed on this device, don't re-probe it on every restart: the
-        // node scan itself disturbs the USB device and shortens raw sessions.
-        if (!v4l2Failed) {
-            try {
-                v4l2 = Cv10KitV4l2.open(kit, this);
-                return;
-            } catch (IOException | RuntimeException failure) {
-                v4l2Failed = true;
-                android.util.Log.w("Cv10KitTracking", "V4L2 unavailable, raw UVC fallback: " + failure.getMessage());
-            }
-        }
-        {
-            camera = new Cv10KitCamera(main, this);
-            try {
-                camera.open(this);
-            } catch (CameraAccessException | RuntimeException rawFailure) {
-                onFailure("Locator cameras: " + rawFailure.getMessage());
-            }
+        // uvcvideo to it. Read the capture node directly in that case.
+        try {
+            v4l2 = Cv10KitV4l2.open(kit, this);
+        } catch (IOException | RuntimeException failure) {
+            onFailure("Locator V4L2 camera: " + failure.getMessage());
         }
     }
 
@@ -5917,11 +5784,6 @@ public final class Cv10KitTrackingService extends Service
     @Override
     public void onFrame(ByteBuffer data) {
         Cv10KitReport.StereoFrame frame = Cv10KitReport.stereo(data, Cv10KitReport.FRAME_WIDTH, 1);
-        if (frame != null) stereo.set(frame);
-    }
-
-    @Override
-    public void onStereo(Cv10KitReport.StereoFrame frame) {
         if (frame != null) stereo.set(frame);
     }
 

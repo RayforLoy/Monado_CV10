@@ -6,7 +6,6 @@
 #include "cv10_touchpad.h"
 #include "cv10_device.h"
 
-#include <android/log.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -978,18 +977,6 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		return XRT_ERROR_INPUT_UNSUPPORTED;
 	}
 	os_thread_helper_lock(&d->worker);
-	if (d->kit) {
-		static int gate_dbg = 0;
-		if (++gate_dbg % 120 == 0) {
-			int64_t now_ns = os_monotonic_get_ns();
-			__android_log_print(ANDROID_LOG_INFO, "Cv10KitDbgN",
-			                    "posegate %s name=%d repAge=%.1fms ori=%d poseAge=%.1fms pose_ns=%lld rep_ns=%lld",
-			                    d->right ? "R" : "L", (int)name,
-			                    (now_ns - d->report_ns) / 1e6, (int)d->orientation_valid,
-			                    (now_ns - d->pose_ns) / 1e6,
-			                    (long long)d->pose_ns, (long long)d->report_ns);
-		}
-	}
 	if (report_is_fresh(d->report_ns) && d->orientation_valid && report_is_fresh(d->pose_ns)) {
 		struct cv10_hand_pose pose = {.grip = *out, .aim_orientation = {0, 0, 0, 1}};
 		get_hand_pose_locked(d, at_ns, &pose);
@@ -1026,7 +1013,8 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 				                    0.0f, &out->pose);
 			} else {
 				out->pose.orientation = pose.aim_orientation;
-				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone, d->aim_pitch_degrees);
+				cv10_controller_aim_apply(out, &pose.grip.pose.orientation, d->phone,
+				                          d->phone_aims_from_top_edge, d->aim_pitch_degrees);
 			}
 		}
 	} else if (d->kit) {

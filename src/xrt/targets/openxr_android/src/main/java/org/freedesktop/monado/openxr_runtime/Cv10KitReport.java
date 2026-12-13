@@ -166,8 +166,13 @@ final class Cv10KitReport {
             return new HmdPose(x - rotated[0], z - rotated[2], -y + rotated[1], orientation);
         }
 
-        static HmdPose hmdFromLocator(float x, float y, float z,
-                                       float qx, float qy, float qz, float qw) {
+        private static float[] multiply(float x, float y, float z, float w, float u, float v, float s, float t) {
+            return new float[] {w * u + x * t + y * s - z * v, w * v - x * s + y * t + z * u,
+                    w * s + x * v - y * u + z * t, w * t - x * u - y * v - z * s};
+        }
+
+        /** Same factory alignment as toHmd(), for locator poses supplied as components. */
+        static HmdPose hmdFromLocator(float x, float y, float z, float qx, float qy, float qz, float qw) {
             float[] aligned = multiply(qx, qy, qz, qw, 0.211309f, 0.211309f, 0.0468461f, 0.953154f);
             float ax = aligned[0], ay = aligned[1], az = aligned[2], aw = aligned[3];
             float[] lever = multiply(ax, ay, az, aw, -0.059f, -0.029f, 0.018f, 0);
@@ -175,11 +180,6 @@ final class Cv10KitReport {
             float s = (float) Math.sqrt(0.5);
             float[] orientation = multiply(ax, az, -ay, aw, s, 0, 0, s);
             return new HmdPose(x - rotated[0], z - rotated[2], -y + rotated[1], orientation);
-        }
-
-        private static float[] multiply(float x, float y, float z, float w, float u, float v, float s, float t) {
-            return new float[] {w * u + x * t + y * s - z * v, w * v - x * s + y * t + z * u,
-                    w * s + x * v - y * u + z * t, w * t - x * u - y * v - z * s};
         }
     }
 

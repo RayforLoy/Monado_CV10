@@ -21,6 +21,7 @@ void
 cv10_controller_aim_apply(struct xrt_space_relation *aim,
                           const struct xrt_quat *grip_orientation,
                           bool phone,
+                          bool phone_aims_from_top_edge,
                           float pitch_degrees);
 
 /** Huawei's neck pivot, with floor-relative eye height at the neutral orientation. */
@@ -38,7 +39,10 @@ cv10_arm_model_apply(struct cv10_arm_model *model,
                      bool right,
                      struct xrt_space_relation *hand);
 
-/** Place the phone wrist using its physical pointing axis. Preserve the grip orientation. */
+/** Place the phone wrist using its physical pointing axis. When the phone
+ * aims from its top edge, the returned grip orientation is rotated into the
+ * aim/Touch grip frame (-Z along the phone's top edge) so grip-based models
+ * sit upright instead of pitched 90 degrees forward. */
 void
 cv10_phone_arm_apply(struct cv10_arm_model *model,
                      int64_t sample_ns,

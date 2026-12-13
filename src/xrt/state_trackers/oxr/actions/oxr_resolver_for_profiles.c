@@ -221,16 +221,6 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 	}
 
 	// Prefer the CV10 controllers' native Simple poses and actions to compatibility rebindings.
-	// The 6DoF kit (SIMPLE_CONTROLLER named "Huawei CV10 6DoF ...") presents as
-	// Oculus Touch first so clients select the Touch profile/models; the
-	// bindings resolver remaps Touch grip/aim poses onto the Simple ones.
-	const bool cv10_kit = dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
-	                      strstr(dev->str, "Huawei CV10 6DoF") != NULL;
-	if (cv10_kit && try_resolve_native_profile(slog, registry, suggested_profiles,
-	                                           XRT_DEVICE_TOUCH_CONTROLLER, subaction_path, info)) {
-		return;
-	}
-
 	if (cv10 &&
 	    try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_SIMPLE_CONTROLLER, subaction_path,
 	                               info)) {

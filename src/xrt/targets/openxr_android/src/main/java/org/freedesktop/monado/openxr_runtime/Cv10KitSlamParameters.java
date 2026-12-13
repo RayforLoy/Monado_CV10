@@ -43,9 +43,6 @@ final class Cv10KitSlamParameters {
         parameters.putDouble(0x5f0, imu.accelBiasSigma);
 
         // Common settings for the stock two-camera CV10 profile.
-        // X4000 needs explicit internal ARM feature detection (2), otherwise
-        // libarvr_slam never produces a pose (feature is null on this host).
-        parameters.putInt(0x720, 2);
         for (int i = 0; i < 5; i++) parameters.putInt(0x73c + i * 4, 1);
         parameters.putInt(0x760, 2);
         parameters.position(0x764);
