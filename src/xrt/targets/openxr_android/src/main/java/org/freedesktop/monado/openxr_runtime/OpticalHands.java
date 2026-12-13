@@ -134,7 +134,9 @@ final class OpticalHands implements AutoCloseable {
     }
 
     void submit(Cv10KitReport.StereoFrame frame, long ns) {
-        if (ns <= 0 || error != null) return;
+        // A single bad frame must not latch the optical pipeline off for the
+        // rest of the session; skip it and keep solving subsequent frames.
+        if (ns <= 0) return;
         worker.execute(() -> {
             long start = System.nanoTime();
             if (start - ns > MAX_AGE) return;
@@ -152,6 +154,7 @@ final class OpticalHands implements AutoCloseable {
                     var flat=resting.detect(planeA,planeB,frame.frame.deviceNs);
                     sampling.accept(ns,ring(flat.left(),midpoint),ring(flat.right(),midpoint));
                 }
+                error = null;
                 if (pair.left() != null) leftHits++;
                 if (pair.right() != null) rightHits++;
                 if (pair.left() != null && pair.right() != null) both++;
