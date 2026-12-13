@@ -39,8 +39,11 @@ public final class ParallaxVisualProbe {
     private static final int LIVE_SECONDS = 15;
     private static final long STREAM_TIMEOUT_NS = 5_000_000_000L;
     private static final int PXL1 = 0x50584c31;
-    private static final long MAX_CAMERA_LAG_NS = 250_000_000L;
-    private static final long MAX_CAMERA_LEAD_NS = 25_000_000L;
+    // Generous sync windows: under Wolvic load the video callback routinely
+    // trails IMU by hundreds of ms; the narrow windows rejected most long
+    // frames, starving both odometry and the native SLAM feed (~4 fps).
+    private static final long MAX_CAMERA_LAG_NS = 1_000_000_000L;
+    private static final long MAX_CAMERA_LEAD_NS = 250_000_000L;
 
     private ParallaxVisualProbe() {}
 
