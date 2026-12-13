@@ -117,37 +117,26 @@ final class StereoHands {
     }
 
     // Short-exposure buffers are exclusively owned by this worker. Flood fill consumes them.
-    // Classical two-level detection matching the PC HandlerDLL BlobDetection path:
-    // strong seeds (threshold 180) grow into weak components (threshold 50) with
-    // 4-connectivity; the centroid is intensity-weighted for subpixel stability.
     private int spots(Camera camera, byte[] image, Vec[] rays) {
         int count=0;
         for(int i=0;i<W*H;i++) {
-            if((image[i]&255)<180) continue;
-            int n=1;
-            double sx=0, sy=0, sw=0;
+            if((image[i]&255)<45) continue;
+            int n=1, sx=0, sy=0;
             queue[0]=i;
-            int seed=image[i]&255;
             image[i]=0;
-            sx+=(i%W)*(seed-45); sy+=(i/W)*(seed-45); sw+=seed-45;
             for(int j=0;j<n;j++) {
                 int p=queue[j], x=p%W, y=p/W;
-                // 4-connectivity, matching connectedComponentsWithStats(...,4,...)
-                int[] nb = {p-1, p+1, p-W, p+W};
-                for(int k : nb) {
-                    if(k<0 || k>=W*H) continue;
-                    int kx=k%W;
-                    if(Math.abs(kx-x)>1) continue;
-                    int v=image[k]&255;
-                    if(v<50) continue;
-                    image[k]=0;
-                    queue[n++]=k;
-                    double w=v-45;
-                    sx+=kx*w; sy+=(k/W)*w; sw+=w;
+                sx+=x; sy+=y;
+                for(int row=Math.max(0,y-1);row<=Math.min(H-1,y+1);row++) {
+                    for(int k=row*W+Math.max(0,x-1);k<=row*W+Math.min(W-1,x+1);k++) {
+                        if((image[k]&255)<45) continue;
+                        image[k]=0;
+                        queue[n++]=k;
+                    }
                 }
             }
             if(n<2 || n>180) continue;
-            Vec ray=camera.ray(sx/sw,sy/sw);
+            Vec ray=camera.ray((double)sx/n,(double)sy/n);
             if(ray==null) continue;
             if(count>=LIMIT) return 0;
             rays[count++]=ray;
