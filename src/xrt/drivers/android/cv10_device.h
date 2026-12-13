@@ -4,6 +4,12 @@
 #include <stdbool.h>
 
 #define CV10_KIT_TRACKING_SERVICE "org.freedesktop.monado.openxr_runtime.Cv10KitTrackingService"
+#define CV10_CONTROLLER_CONFIG "org.freedesktop.monado.openxr_runtime.Cv10ControllerConfig"
+
+// Controller device layouts. Keep in sync with Cv10ControllerConfig.java.
+#define CV10_LAYOUT_KIT_PAIR 0
+#define CV10_LAYOUT_KIT_ONE_PHONE 1
+#define CV10_LAYOUT_PHONE_CF20 2
 
 struct xrt_device;
 struct xrt_device *
@@ -12,17 +18,11 @@ cv10_device_create(void);
 bool
 cv10_kit_mode(const char *method_name);
 
-/* Per-hand device selection from Cv10ControllerRoles (values must match DEVICE_* there). */
-#define CV10_HAND_DEVICE_NONE 0
-#define CV10_HAND_DEVICE_PHONE 1
-#define CV10_HAND_DEVICE_CF20 2
-#define CV10_HAND_DEVICE_KIT 3
-
 bool
-cv10_hand_devices_pinned(void);
+cv10_kit_six_dof_capable(void);
 
 int
-cv10_hand_device(bool right);
+cv10_controller_layout(bool kit_capable);
 
 jclass
 cv10_load_java_class(JNIEnv *env, jobject context, const char *class_name);

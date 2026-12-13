@@ -10,7 +10,7 @@ endif()
 
 add_library(cv10-kit-slam SHARED cv10_kit_slam.cpp cv10_kit_v4l2.cpp)
 target_compile_features(cv10-kit-slam PRIVATE cxx_std_17)
-target_link_libraries(cv10-kit-slam PRIVATE dl)
+target_link_libraries(cv10-kit-slam PRIVATE dl log)
 target_link_options(cv10-kit-slam PRIVATE -Wl,-z,max-page-size=16384)
 
 # Original CV10 6DoF locator uses UVC payload reassembly provided by Android-compatible libuvc.
