@@ -298,6 +298,7 @@ public final class ParallaxVisualProbe {
         long frames = 0, poses = 0;
         Cv10KitReport.HmdPose prevHmd = null;
         long prevReceiptNs = 0;
+        long lastPublishNs = 0;
         float[] linVel = {0, 0, 0}, angVel = {0, 0, 0};
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         try {
@@ -320,9 +321,13 @@ public final class ParallaxVisualProbe {
                     }
                     frames++;
                 }
-                // Read after every item (IMU included): the module predicts
+                // Read after items (IMU included): the module predicts
                 // between frames from IMU, which keeps display-rate poses
-                // smooth instead of stepping once per stereo frame.
+                // smooth instead of stepping once per stereo frame. Throttle
+                // to 8ms so the read cannot starve stereo pushes behind the
+                // ~900Hz IMU flood.
+                if (item == null || System.nanoTime() - lastPublishNs < 8_000_000L) continue;
+                lastPublishNs = System.nanoTime();
                 var pose = slam.readPose(poseBuffer);
                 if (pose == null) {
                     if (frameItem && frames % 300 == 0) {
