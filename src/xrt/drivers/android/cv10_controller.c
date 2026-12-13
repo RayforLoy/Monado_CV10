@@ -217,6 +217,8 @@ struct cv10_controller
 	bool timing;
 	struct xrt_system_roles roles;
 	unsigned cf20_index, phone_index;
+	int32_t kit_left_index, kit_right_index;
+	bool has_cf20, has_phone;
 	int32_t secondary_index;
 	bool buttons_only, secondary_requested;
 	xrt_result_t (*static_get_roles)(struct xrt_system_devices *, struct xrt_system_roles *);
@@ -1334,66 +1336,213 @@ controller_create(bool kit, struct xrt_device *head, bool right, bool phone, boo
 	return xdev;
 }
 
+/* Device kinds matching Cv10ControllerRoles.DEVICE_*; -1 stored means automatic. */
+enum
+{
+	CV10_DEV_NONE = 0,
+	CV10_DEV_PHONE = 1,
+	CV10_DEV_CF20 = 2,
+	CV10_DEV_KIT = 3,
+	CV10_DEV_LEGACY = -2, /* desired sentinel: legacy CF20/phone dynamic assignment */
+};
+
+static bool
+query_hand_devices(int stored[2], int effective[2])
+{
+	JavaVM *vm = (JavaVM *)android_globals_get_vm();
+	jobject context = android_globals_get_context();
+	if (!vm || !context) return false;
+	JNIEnv *env = NULL;
+	bool attached = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED;
+	if (attached && (*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return false;
+	bool ok = false;
+	if (env && (*env)->PushLocalFrame(env, 16) == JNI_OK) {
+		jclass cls = cv10_load_java_class(env, context,
+		                                  "org.freedesktop.monado.auxiliary.Cv10ControllerRoles");
+		if (!clear_exception(env) && cls) {
+			jmethodID method = (*env)->GetStaticMethodID(env, cls, "handDeviceSelection",
+			                                             "(Landroid/content/Context;)[I");
+			if (method) {
+				jintArray selection = (*env)->CallStaticObjectMethod(env, cls, method, context);
+				if (!clear_exception(env) && selection) {
+					jint values[4];
+					(*env)->GetIntArrayRegion(env, selection, 0, 4, values);
+					if (!clear_exception(env)) {
+						stored[0] = values[0];
+						stored[1] = values[1];
+						effective[0] = values[2];
+						effective[1] = values[3];
+						ok = true;
+					}
+				}
+			}
+		}
+		(*env)->PopLocalFrame(env, NULL);
+	}
+	if (env) clear_exception(env);
+	if (attached) (*vm)->DetachCurrentThread(vm);
+	return ok;
+}
+
 static xrt_result_t
 controller_roles(struct xrt_system_devices *xsysd, struct xrt_system_roles *out)
 {
-	struct cv10_controller *cf = NULL;
+	struct cv10_controller *anchor = NULL;
 	for (unsigned i = 0; i < xsysd->static_xdev_count; ++i) {
-		if (xsysd->static_xdevs[i]->name == XRT_DEVICE_HUAWEI_CONTROLLER) {
-			cf = (struct cv10_controller *)xsysd->static_xdevs[i];
+		struct cv10_controller *d = (struct cv10_controller *)xsysd->static_xdevs[i];
+		if (xsysd->static_xdevs[i]->update_inputs == controller_update_inputs &&
+		    d->static_get_roles != NULL) {
+			anchor = d;
 			break;
 		}
 	}
-	if (cf == NULL) return XRT_ERROR_DEVICE_CREATION_FAILED;
-	xrt_result_t result = cf->static_get_roles(xsysd, out);
+	if (anchor == NULL) return XRT_ERROR_DEVICE_CREATION_FAILED;
+	xrt_result_t result = anchor->static_get_roles(xsysd, out);
 	if (result != XRT_SUCCESS) return result;
 
-	struct cv10_controller *phone = (struct cv10_controller *)xsysd->static_xdevs[cf->phone_index];
-	// Always take the locks in source order. Workers only take their own lock.
-	os_thread_helper_lock(&cf->worker);
-	os_thread_helper_lock(&phone->worker);
-	bool cf_ready = report_is_fresh(cf->report_ns);
-	bool phone_ready = report_is_fresh(phone->report_ns);
-	bool swap = cf->mode == 2;
-	int32_t left = -1, right = -1;
+	/* Per-hand device picks from the main menu, queried before taking locks
+	 * so a menu change (or a pad swap) applies on the next roles revision. */
+	int stored[2] = {-1, -1}, effective[2] = {0, 0};
+	bool have_selection = query_hand_devices(stored, effective);
+	bool kit_connected = have_selection && cv10_kit_connected();
+	int desired[2];
+	for (int side = 0; side < 2; side++) {
+		if (!have_selection) {
+			desired[side] = CV10_DEV_LEGACY;
+		} else if (stored[side] != -1) {
+			desired[side] = stored[side];
+		} else if (kit_connected) {
+			desired[side] = CV10_DEV_KIT;
+		} else {
+			desired[side] = CV10_DEV_LEGACY;
+		}
+	}
+
+	struct cv10_controller *cf = anchor->has_cf20
+	                                 ? (struct cv10_controller *)xsysd->static_xdevs[anchor->cf20_index]
+	                                 : NULL;
+	struct cv10_controller *phone = anchor->has_phone
+	                                    ? (struct cv10_controller *)xsysd->static_xdevs[anchor->phone_index]
+	                                    : NULL;
+	struct cv10_controller *kit_left = anchor->kit_left_index >= 0
+	                                       ? (struct cv10_controller *)xsysd->static_xdevs[anchor->kit_left_index]
+	                                       : NULL;
+	struct cv10_controller *kit_right = anchor->kit_right_index >= 0
+	                                        ? (struct cv10_controller *)xsysd->static_xdevs[anchor->kit_right_index]
+	                                        : NULL;
+
+	/* Always take the locks in source order. Workers only take their own lock. */
+	struct cv10_controller *locked[4];
+	unsigned locked_count = 0;
+	{
+		struct cv10_controller *candidates[4] = {cf, phone, kit_left, kit_right};
+		int32_t indices[4] = {anchor->has_cf20 ? (int32_t)anchor->cf20_index : -1,
+		                      anchor->has_phone ? (int32_t)anchor->phone_index : -1,
+		                      anchor->kit_left_index, anchor->kit_right_index};
+		for (int a = 0; a < 4; a++) {
+			int best = -1;
+			for (int k = 0; k < 4; k++) {
+				if (candidates[k] && (best < 0 || indices[k] < indices[best])) best = k;
+			}
+			if (best < 0) break;
+			os_thread_helper_lock(&candidates[best]->worker);
+			locked[locked_count++] = candidates[best];
+			candidates[best] = NULL;
+		}
+	}
+
+	bool cf_ready = cf && report_is_fresh(cf->report_ns);
+	bool phone_ready = phone && report_is_fresh(phone->report_ns);
+	bool kit_left_ready = kit_left && report_is_fresh(kit_left->report_ns);
+	bool kit_right_ready = kit_right && report_is_fresh(kit_right->report_ns);
+	bool swap = cf && cf->mode == 2;
+
+	/* Legacy dynamic assignment (CF20 + phone only), preserved verbatim for
+	 * automatic hands and as the fallback when a wanted device is absent. */
+	int32_t legacy_left = -1, legacy_right = -1;
 	if (cf_ready) {
-		if (swap) left = (int32_t)cf->cf20_index;
-		else right = (int32_t)cf->cf20_index;
+		if (swap) legacy_left = (int32_t)anchor->cf20_index;
+		else legacy_right = (int32_t)anchor->cf20_index;
 	}
 	if (phone_ready) {
-		if (right < 0) right = (int32_t)cf->phone_index;
-		else left = (int32_t)cf->phone_index;
+		if (legacy_right < 0) legacy_right = (int32_t)anchor->phone_index;
+		else legacy_left = (int32_t)anchor->phone_index;
 	}
-	if (left < 0 && phone_ready && phone->secondary_requested) left = cf->secondary_index;
-	if (left != cf->roles.left || right != cf->roles.right) {
-		cf->roles.generation_id++;
-		cf->roles.left = left;
-		cf->roles.right = right;
-		bool cf_right = !swap;
-		bool phone_right = right == (int32_t)cf->phone_index;
-		if (cf->right != cf_right) {
-			cf->right = cf_right;
-			clear_pose_history_locked(cf);
+
+	int32_t picked[2] = {-1, -1};
+	for (int side = 0; side < 2; side++) {
+		int32_t kit_side = side == 0 ? (kit_left_ready ? anchor->kit_left_index : -1)
+		                             : (kit_right_ready ? anchor->kit_right_index : -1);
+		int32_t candidate = -1;
+		if (desired[side] == CV10_DEV_LEGACY) {
+			candidate = side == 0 ? legacy_left : legacy_right;
+		} else if (desired[side] == CV10_DEV_PHONE) {
+			candidate = phone_ready ? (int32_t)anchor->phone_index : -1;
+		} else if (desired[side] == CV10_DEV_CF20) {
+			candidate = cf_ready ? (int32_t)anchor->cf20_index : -1;
+		} else if (desired[side] == CV10_DEV_KIT) {
+			candidate = kit_side;
 		}
-		if (phone_ready && phone->right != phone_right) {
-			phone->right = phone_right;
-			clear_pose_history_locked(phone);
+		if (candidate >= 0 && (candidate == picked[0] || candidate == picked[1])) candidate = -1;
+		if (candidate < 0 && desired[side] != CV10_DEV_NONE) {
+			int32_t fallbacks[4] = {side == 0 ? legacy_left : legacy_right, kit_side,
+			                        phone_ready ? (int32_t)anchor->phone_index : -1,
+			                        cf_ready ? (int32_t)anchor->cf20_index : -1};
+			for (int f = 0; f < 4; f++) {
+				int32_t c = fallbacks[f];
+				if (c >= 0 && c != picked[0] && c != picked[1]) {
+					candidate = c;
+					break;
+				}
+			}
+		}
+		picked[side] = candidate;
+	}
+	int32_t left = picked[0], right = picked[1];
+
+	if (left < 0 && phone && phone_ready && phone->secondary_requested) {
+		left = anchor->secondary_index;
+	}
+	if (left != anchor->roles.left || right != anchor->roles.right) {
+		anchor->roles.generation_id++;
+		anchor->roles.left = left;
+		anchor->roles.right = right;
+		if (cf) {
+			/* Kit devices keep the physical side they were created with;
+			 * CF20/phone flip to the hand they now serve. */
+			bool cf_right = right == (int32_t)anchor->cf20_index;
+			if (left == (int32_t)anchor->cf20_index) cf_right = false;
+			if (right != (int32_t)anchor->cf20_index && left != (int32_t)anchor->cf20_index) {
+				cf_right = !swap;
+			}
+			if (cf->right != cf_right) {
+				cf->right = cf_right;
+				clear_pose_history_locked(cf);
+			}
+		}
+		if (phone && phone_ready) {
+			bool phone_right = anchor->has_phone && right == (int32_t)anchor->phone_index;
+			if (phone->right != phone_right) {
+				phone->right = phone_right;
+				clear_pose_history_locked(phone);
+			}
 		}
 	}
 	out->left = left;
 	out->right = right;
-	out->generation_id = cf->roles.generation_id;
-	os_thread_helper_unlock(&phone->worker);
-	os_thread_helper_unlock(&cf->worker);
+	out->generation_id = anchor->roles.generation_id;
+	while (locked_count > 0) {
+		os_thread_helper_unlock(&locked[--locked_count]->worker);
+	}
 	return XRT_SUCCESS;
 }
 
 void
 cv10_install_controller_roles(struct xrt_system_devices *xsysd)
 {
-	struct cv10_controller *cf = NULL, *phone = NULL;
+	struct cv10_controller *cf = NULL, *phone = NULL, *kit_left = NULL, *kit_right = NULL;
 	unsigned cf_index = 0, phone_index = 0;
-	int32_t secondary_index = -1;
+	int32_t kit_left_index = -1, kit_right_index = -1, secondary_index = -1;
 	for (unsigned i = 0; i < xsysd->static_xdev_count; ++i) {
 		struct xrt_device *xdev = xsysd->static_xdevs[i];
 		if (xdev->update_inputs != controller_update_inputs) continue;
@@ -1406,15 +1555,28 @@ cv10_install_controller_roles(struct xrt_system_devices *xsysd)
 		} else if (d->phone) {
 			phone = d;
 			phone_index = i;
+		} else if (d->kit) {
+			if (d->right) {
+				kit_right = d;
+				kit_right_index = (int32_t)i;
+			} else {
+				kit_left = d;
+				kit_left_index = (int32_t)i;
+			}
 		}
 	}
-	if (cf == NULL || phone == NULL) return;
-	cf->roles = (struct xrt_system_roles)XRT_SYSTEM_ROLES_INIT;
-	cf->roles.generation_id = 1;
-	cf->cf20_index = cf_index;
-	cf->phone_index = phone_index;
-	cf->secondary_index = secondary_index;
-	cf->static_get_roles = xsysd->get_roles;
+	struct cv10_controller *anchor = cf ? cf : phone ? phone : kit_left ? kit_left : kit_right;
+	if (anchor == NULL) return;
+	anchor->roles = (struct xrt_system_roles)XRT_SYSTEM_ROLES_INIT;
+	anchor->roles.generation_id = 1;
+	anchor->has_cf20 = cf != NULL;
+	anchor->cf20_index = cf_index;
+	anchor->has_phone = phone != NULL;
+	anchor->phone_index = phone_index;
+	anchor->kit_left_index = kit_left_index;
+	anchor->kit_right_index = kit_right_index;
+	anchor->secondary_index = secondary_index;
+	anchor->static_get_roles = xsysd->get_roles;
 	xsysd->get_roles = controller_roles;
 }
 
