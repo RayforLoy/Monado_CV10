@@ -423,7 +423,9 @@ cv10_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns, stru
 	int64_t latest = 0;
 	struct xrt_space_relation last;
 	int64_t now = os_monotonic_get_ns();
-	if (d->kit_history && m_relation_history_get_latest(d->kit_history, &latest, &last) && now - latest <= 250000000) {
+	// Match the Java-side 1s SLAM exclusivity window: at low stereo frame
+	// rates the 250ms gate kept falling back to rotation-only IMU poses.
+	if (d->kit_history && m_relation_history_get_latest(d->kit_history, &latest, &last) && now - latest <= 1000000000) {
 		*out = last;
 		if (at_ns < latest) {
 			struct xrt_space_relation historic;

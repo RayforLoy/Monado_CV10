@@ -384,7 +384,9 @@ public final class ParallaxVisualProbe {
                     slamPoseNs = nowNs - 30_000_000L;
                 }
                 if (frameItem && poses % 600 == 1) {
-                    Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses);
+                    var p = slamPose;
+                    Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
+                            + (p == null ? "" : String.format(" xyz=%.3f,%.3f,%.3f", p.x, p.y, p.z)));
                 }
             }
         } catch (Throwable failure) {
