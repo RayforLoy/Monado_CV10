@@ -212,6 +212,15 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 		oxr_slog(slog, "\n\t\t\t\tOverride failed");
 	}
 
+	// The kit hands keep the SIMPLE_CONTROLLER device name, so the native-name
+	// attempt below would resolve Simple before Touch is ever tried. For the
+	// kit, prefer Touch (Oculus) when the application supplied those bindings;
+	// clients then see handed Touch sources instead of generic WebXR ones.
+	if (cv10_kit && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
+	                                            subaction_path, info)) {
+		return;
+	}
+
 	if (try_resolve_native_profile(slog, registry, suggested_profiles, dev->name, subaction_path, info)) {
 		return;
 	}
