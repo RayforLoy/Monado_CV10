@@ -199,7 +199,6 @@ struct cv10_controller
 	struct xrt_vec3 ring_local;
 	int64_t ring_ns;
 	struct xrt_vec3 ring_position;
-	struct xrt_vec3 ring_velocity;
 	bool ring_world_tracked;
 	int64_t grip_display_ns, ring_return_ns;
 	struct xrt_vec3 grip_display, ring_return_from;
@@ -668,26 +667,8 @@ resolve_ring_locked(struct cv10_controller *d)
 	if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, ns, &head) != XRT_SUCCESS ||
 	    !(head.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) ||
 	    !(head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) return;
-	struct xrt_vec3 resolved = d->ring_local;
-	math_quat_rotate_vec3(&head.pose.orientation, &resolved, &resolved);
-	math_vec3_accum(&head.pose.position, &resolved);
-	if (d->ring_ns > 0) {
-		double dt = (double)(ns - d->ring_ns) * 1e-9;
-		if (dt > 0.005 && dt < 0.5) {
-			struct xrt_vec3 vel = {
-			    (float)((resolved.x - d->ring_position.x) / dt),
-			    (float)((resolved.y - d->ring_position.y) / dt),
-			    (float)((resolved.z - d->ring_position.z) / dt)};
-			float len = sqrtf(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
-			if (len > 3.0f && len > 0) {
-				vel.x *= 3.0f / len; vel.y *= 3.0f / len; vel.z *= 3.0f / len;
-			}
-			d->ring_velocity = vel;
-		} else {
-			d->ring_velocity = (struct xrt_vec3){0, 0, 0};
-		}
-	}
-	d->ring_position = resolved;
+	math_quat_rotate_vec3(&head.pose.orientation, &d->ring_local, &d->ring_position);
+	math_vec3_accum(&head.pose.position, &d->ring_position);
 	d->ring_world_tracked = kit_reference_tracked(d, &head);
 	d->ring_ns = ns;
 }
@@ -969,24 +950,12 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked && kit_reference_tracked(d, &head))
 			out->relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
 	} else if (d->ring_ns && d->grip_display_ns && age >= 360 * U_TIME_1MS_IN_NS) {
-		// Optical gap: extrapolate the last optical velocity for a short
-		// window so translation keeps following the hand, then hold the
-		// fused grip instead of swinging to the wrist estimate (the two
-		// targets disagree by tens of cm, which read as flicker). Fade to
-		// the wrist estimate only after a long loss.
+		// Optical gap: hold the last fused grip instead of swinging to the
+		// wrist estimate (the two targets disagree by tens of cm, which read
+		// as flicker). Velocity extrapolation amplified fit noise into jumps,
+		// so gaps freeze position briefly and fade only after a long loss.
 		struct xrt_vec3 *pos = &out->pose.position;
-		if (age < 900 * U_TIME_1MS_IN_NS) {
-			float age_s = (float)age * 1e-9f;
-			float t = fminf(1.0f, ((float)age * 1e-6f - 360.0f) / 340.0f);
-			float blend = t * t * (3.0f - 2.0f * t);
-			struct xrt_vec3 predicted = {
-			    d->ring_position.x + d->ring_velocity.x * age_s,
-			    d->ring_position.y + d->ring_velocity.y * age_s,
-			    d->ring_position.z + d->ring_velocity.z * age_s};
-			pos->x = d->grip_display.x + blend * (predicted.x - d->grip_display.x);
-			pos->y = d->grip_display.y + blend * (predicted.y - d->grip_display.y);
-			pos->z = d->grip_display.z + blend * (predicted.z - d->grip_display.z);
-		} else if (age < 2000 * U_TIME_1MS_IN_NS) {
+		if (age < 2000 * U_TIME_1MS_IN_NS) {
 			*pos = d->grip_display;
 		} else {
 			float t = fminf(1.0f, ((float)age * 1e-6f - 2000.0f) / 600.0f);
