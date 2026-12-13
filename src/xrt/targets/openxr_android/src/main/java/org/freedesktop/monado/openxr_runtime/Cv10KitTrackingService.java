@@ -222,12 +222,13 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         if (!trackingRequested()) return 0;
         ParallaxRuntimePose visual = parallax;
         long visualNs = visual != null ? visual.read(out, System.nanoTime()) : 0;
-        // Stock SLAM head pose (probe thread): prefer it while it is fresher
-        // than the software visual pose.
+        // Stock SLAM head pose (probe thread): while it is flowing it is the
+        // exclusive head source for this session. Alternating between the
+        // SLAM and software-visual frames made the whole view jump.
         long slamNs = ParallaxVisualProbe.slamPoseNs;
         var slam = ParallaxVisualProbe.slamPose;
-        if (slam != null && slamNs > visualNs
-                && System.nanoTime() - slamNs <= STALE_NS) {
+        if (slam != null && slamNs > 0
+                && System.nanoTime() - slamNs <= 1_000_000_000L) {
             out[0] = slam.x;
             // Stock SLAM poses are relative displacements; lift by eye height
             // like the software visual path does.
