@@ -1156,10 +1156,11 @@ controller_destroy(struct xrt_device *xdev)
 }
 
 static struct xrt_device *
-controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, bool right, bool phone, bool buttons_only)
+controller_create(bool kit, struct xrt_device *head, bool right, bool phone, bool buttons_only)
 {
-	const bool cf20 = head != NULL && !phone;
-	unsigned input_count = head != NULL ? CV10_TOTAL_INPUT_COUNT : CV10_KIT_INPUT_COUNT;
+	struct xrt_tracking_origin *origin = head->tracking_origin;
+	const bool cf20 = !kit && !phone;
+	unsigned input_count = !kit ? CV10_TOTAL_INPUT_COUNT : CV10_KIT_INPUT_COUNT;
 	struct cv10_controller *d =
 	    U_DEVICE_ALLOCATE(struct cv10_controller, origin ? 0 : U_DEVICE_ALLOC_TRACKING_NONE, input_count, 0);
 	if (d == NULL) {
@@ -1168,7 +1169,7 @@ controller_create(struct xrt_tracking_origin *origin, struct xrt_device *head, b
 	d->head = head;
 	d->phone = phone;
 	d->buttons_only = buttons_only;
-	d->kit = head == NULL;
+	d->kit = kit;
 	d->timing = !d->kit && !buttons_only && debug_get_log_option_cv10_hand_timing() <= U_LOGGING_DEBUG;
 	d->right = right;
 	struct xrt_device *xdev = &d->base;
@@ -1335,18 +1336,18 @@ cv10_install_controller_roles(struct xrt_system_devices *xsysd)
 struct xrt_device *
 cv10_controller_create(struct xrt_device *head, bool phone)
 {
-	return controller_create(head->tracking_origin, head, !phone, phone, false);
+	return controller_create(false, head, !phone, phone, false);
 }
 
 struct xrt_device *
 cv10_kit_controller_create(struct xrt_device *head, bool right)
 {
-	return controller_create(head->tracking_origin, head, right, false, false);
+	return controller_create(true, head, right, false, false);
 }
 
 
 struct xrt_device *
 cv10_phone_buttons_create(struct xrt_device *head)
 {
-	return controller_create(head->tracking_origin, head, false, true, true);
+	return controller_create(false, head, false, true, true);
 }
