@@ -43,6 +43,9 @@ final class Cv10KitSlamParameters {
         parameters.putDouble(0x5f0, imu.accelBiasSigma);
 
         // Common settings for the stock two-camera CV10 profile.
+        // 0x720=2 selects the ARM feature-detection backend; without it the
+        // stock module accepts frames but never yields a pose on this host.
+        parameters.putInt(0x720, 2);
         for (int i = 0; i < 5; i++) parameters.putInt(0x73c + i * 4, 1);
         parameters.putInt(0x760, 2);
         parameters.position(0x764);
