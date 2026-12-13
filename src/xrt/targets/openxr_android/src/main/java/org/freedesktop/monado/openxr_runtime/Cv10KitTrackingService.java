@@ -155,7 +155,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                         .putExtra(UsbManager.EXTRA_DEVICE, device)
                         .putExtra(EXTRA_OPTICAL, true)
                         .putExtra(EXTRA_CINEMA, false)
-                        .putExtra(EXTRA_HANDS, true));
+                        .putExtra(EXTRA_HANDS, false));
             } catch (RuntimeException failure) {
                 Log.i("Cv10KitAutoStart", "autoStart failed: " + failure.getMessage());
             }
