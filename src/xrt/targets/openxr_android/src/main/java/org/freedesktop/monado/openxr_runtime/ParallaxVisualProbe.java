@@ -45,6 +45,9 @@ public final class ParallaxVisualProbe {
     private ParallaxVisualProbe() {}
 
     private static volatile OpticalHands optical;
+    /** Latest stock-SLAM head pose (HMD frame), published by the probe thread. */
+    static volatile Cv10KitReport.HmdPose slamPose;
+    static volatile long slamPoseNs;
     static String handStatus(long now) {
         OpticalHands hands = optical;
         return hands == null ? "双手柄 3DoF · 模拟位置" : hands.status(now);
@@ -311,6 +314,11 @@ public final class ParallaxVisualProbe {
                     var pose = slam.readPose(poseBuffer);
                     if (pose != null) {
                         poses++;
+                        var hmd = pose.toHmd();
+                        if (hmd != null) {
+                            slamPose = hmd;
+                            slamPoseNs = System.nanoTime();
+                        }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
                                     + " pos=(" + pose.x + "," + pose.y + "," + pose.z + ")"

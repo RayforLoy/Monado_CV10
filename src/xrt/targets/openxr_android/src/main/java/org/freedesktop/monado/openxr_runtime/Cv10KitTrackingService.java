@@ -221,7 +221,26 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     static long readPose(float[] out) {
         if (!trackingRequested()) return 0;
         ParallaxRuntimePose visual = parallax;
-        if (visual != null) return visual.read(out, System.nanoTime());
+        long visualNs = visual != null ? visual.read(out, System.nanoTime()) : 0;
+        // Stock SLAM head pose (probe thread): prefer it while it is fresher
+        // than the software visual pose.
+        long slamNs = ParallaxVisualProbe.slamPoseNs;
+        var slam = ParallaxVisualProbe.slamPose;
+        if (slam != null && slamNs > visualNs
+                && System.nanoTime() - slamNs <= STALE_NS) {
+            out[0] = slam.x;
+            // Stock SLAM poses are relative displacements; lift by eye height
+            // like the software visual path does.
+            out[1] = slam.y + ParallaxRuntimePose.DEFAULT_EYE_HEIGHT_M;
+            out[2] = slam.z;
+            out[3] = slam.qx;
+            out[4] = slam.qy;
+            out[5] = slam.qz;
+            out[6] = slam.qw;
+            for (int i = 7; i < out.length; i++) out[i] = 0;
+            return slamNs;
+        }
+        if (visualNs != 0) return visualNs;
         TimedPose sample = latest;
         if (!fresh(sample, System.nanoTime())) return 0;
         Cv10KitReport.HmdPose pose = sample.pose;
