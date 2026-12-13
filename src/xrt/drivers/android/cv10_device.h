@@ -6,7 +6,7 @@
 #define CV10_KIT_TRACKING_SERVICE "org.freedesktop.monado.openxr_runtime.Cv10KitTrackingService"
 #define CV10_CONTROLLER_CONFIG "org.freedesktop.monado.openxr_runtime.Cv10ControllerConfig"
 
-// Controller device layouts. Keep in sync with Cv10ControllerConfig.java.
+// Controller device layouts returned by cv10_controller_layout() (see cv10_device.c).
 #define CV10_LAYOUT_KIT_PAIR 0
 #define CV10_LAYOUT_KIT_ONE_PHONE 1
 #define CV10_LAYOUT_PHONE_CF20 2
