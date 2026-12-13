@@ -293,6 +293,7 @@ public final class ParallaxVisualProbe {
                                      ParallaxRuntimePose runtime) {
         Cv10KitSlam slam = null;
         long frames = 0, poses = 0;
+        long slamClockOffset = Long.MIN_VALUE;
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         try {
             slam = new Cv10KitSlam(context, parameters);
@@ -318,17 +319,24 @@ public final class ParallaxVisualProbe {
                         var hmd = pose.toHmd();
                         if (hmd != null) {
                             slamPose = hmd;
-                            // Receipt timestamp: pose.deviceSeconds uses the SLAM
-                            // module's own clock domain, not the locator device
-                            // clock, so host-mapping it misplaces samples in time
-                            // and the freshness gate drops them (back to 3DoF).
-                            slamPoseNs = System.nanoTime();
+                            // Anchor the SLAM module clock to the host clock at the
+                            // first pose, then timestamp poses by their own clock
+                            // so display prediction compensates solve latency.
+                            // (deviceSeconds is not the locator device clock;
+                            // mapping it through the locator offset misplaced
+                            // samples and the freshness gate dropped them.)
+                            long raw = (long) (pose.deviceSeconds * 1e9);
+                            if (slamClockOffset == Long.MIN_VALUE) {
+                                slamClockOffset = System.nanoTime() - raw;
+                            }
+                            slamPoseNs = raw + slamClockOffset;
                         }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
                                     + " pos=(" + pose.x + "," + pose.y + "," + pose.z + ")"
                                     + " quat=(" + pose.qx + "," + pose.qy + "," + pose.qz + "," + pose.qw + ")"
-                                    + " state=" + pose.state0 + "/" + pose.state1);
+                                    + " state=" + pose.state0 + "/" + pose.state1
+                                    + " t=" + pose.deviceSeconds);
                         }
                     } else if (frames % 300 == 0) {
                         Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses + " (no pose yet)");
