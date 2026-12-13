@@ -309,6 +309,7 @@ public final class ParallaxVisualProbe {
         long prevReceiptNs = 0;
         long lastPublishNs = 0;
         long lastDiagNs = 0;
+        long lastValidPoseNs = System.nanoTime();
         float[] linVel = {0, 0, 0}, angVel = {0, 0, 0};
         // Fresh session: never reuse a pose (or velocity) from a prior run.
         slamPose = null;
@@ -335,6 +336,36 @@ public final class ParallaxVisualProbe {
                         break;
                     }
                     frames++;
+                }
+                long nowWall = System.nanoTime();
+                // The stock module intermittently loses tracking at low
+                // stereo rates and then yields no poses for the rest of
+                // the session. Reopen the session after 3s without a
+                // valid pose so head 6DoF recovers without a restart.
+                if (slam != null && frames > 30 && nowWall - lastValidPoseNs > 3_000_000_000L) {
+                    Log.i("Cv10KitSlamProbe", "no valid pose for 3s, reopening session");
+                    try { slam.close(); } catch (Throwable ignored) {}
+                    try {
+                        slam = new Cv10KitSlam(context, parameters);
+                    } catch (Throwable failure) {
+                        Log.w("Cv10KitSlamProbe", "SLAM reopen failed: " + failure);
+                        break;
+                    }
+                    prevHmd = null;
+                    prevReceiptNs = 0;
+                    linVel = new float[]{0, 0, 0};
+                    angVel = new float[]{0, 0, 0};
+                    slamPose = null;
+                    slamPoseNs = 0;
+                    slamLinVel = linVel.clone();
+                    slamAngVel = angVel.clone();
+                    lastValidPoseNs = nowWall;
+                }
+                if (nowWall - lastDiagNs > 5_000_000_000L) {
+                    lastDiagNs = nowWall;
+                    var p = slamPose;
+                    Log.i("Cv10KitSlamProbe", "diag frames=" + frames + " poses=" + poses + " queue=" + queue.size()
+                            + (p == null ? " nopose" : String.format(" xyz=%.3f,%.3f,%.3f", p.x, p.y, p.z)));
                 }
                 // Read on IMU cadence (throttled to 8ms): the module
                 // predicts between stereo frames from IMU, keeping the
@@ -392,13 +423,7 @@ public final class ParallaxVisualProbe {
                     // Receipt minus a conservative part of the solve latency;
                     // native prediction extrapolates from here.
                     slamPoseNs = nowNs - 30_000_000L;
-                }
-                long diagNow = System.nanoTime();
-                if (diagNow - lastDiagNs > 5_000_000_000L) {
-                    lastDiagNs = diagNow;
-                    var p = slamPose;
-                    Log.i("Cv10KitSlamProbe", "diag frames=" + frames + " poses=" + poses + " queue=" + queue.size()
-                            + (p == null ? " nopose" : String.format(" xyz=%.3f,%.3f,%.3f", p.x, p.y, p.z)));
+                    lastValidPoseNs = nowNs;
                 }
                 if (frameItem && poses % 600 == 1) {
                     var p = slamPose;
