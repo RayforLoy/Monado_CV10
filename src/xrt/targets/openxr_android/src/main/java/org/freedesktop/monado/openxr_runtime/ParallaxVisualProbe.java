@@ -318,13 +318,10 @@ public final class ParallaxVisualProbe {
                         var hmd = pose.toHmd();
                         if (hmd != null && Math.abs(hmd.x) < 5 && Math.abs(hmd.y) < 5 && Math.abs(hmd.z) < 5) {
                             slamPose = hmd;
-                            // Timestamp by the pushed frame's exposure instant
-                            // (host-mapped): the pose describes that frame, and
-                            // its module clock domain is unrelated to the host.
-                            long exposed = runtime != null
-                                    ? runtime.exposureTime(stereo.frame.deviceNs) : 0;
-                            long now = System.nanoTime();
-                            slamPoseNs = exposed > 0 && exposed <= now ? exposed : now;
+                            // Receipt timestamp: the module clock domain is
+                            // unrelated to both host and locator clocks, and
+                            // every attempted mapping made poses go stale.
+                            slamPoseNs = System.nanoTime();
                         }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
