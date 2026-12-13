@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.RemoteException;
+import android.util.Log;
 import java.util.function.BooleanSupplier;
 import org.freedesktop.monado.auxiliary.Cv10ControllerActions;
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
@@ -14,6 +15,7 @@ import org.freedesktop.monado.auxiliary.MonadoView;
 
 /** The capability belongs to one accepted XR connection. No exported touch receivers. */
 final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder.DeathRecipient {
+    private static final String TAG = "Cv10PhonePadConnection";
     private final int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
     private final IBinder life;
     private final Context context;
@@ -47,6 +49,14 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
 
     @Override public synchronized int activateForWindow(int rotation, boolean preferOverlay) {
         if (!allowed() || !foreground.getAsBoolean()) return INACTIVE;
+        if (!Cv10ControllerRoles.phonePadAvailable(context)) {
+            // Phone assigned to neither hand: attach only the closed surface
+            // (buttons hidden) so long-press can switch the phone back in.
+            // The phone sensor service stays off until a switch re-enables it.
+            visible = true;
+            portraitRotation = rotation;
+            return overlay.show() ? OVERLAY : INACTIVE;
+        }
         if (!suspended && !host.activate(this, rotation)) return INACTIVE;
         if (!visible && !suspended && gameMode != 0) output.submit(gameMode, alvr, new int[7]);
         visible = true;
@@ -54,11 +64,52 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
         if (preferOverlay && overlay.show()) return OVERLAY;
         return DECOR;
     }
+    /** Long-press switch menu target: Cv10ControllerRoles.PHONE_OFF/LEFT/RIGHT. */
+    synchronized void switchPhone(int hand) {
+        if (closed) return;
+        Cv10ControllerRoles.setPhoneHand(context, hand);
+        boolean available = Cv10ControllerRoles.phonePadAvailable(context);
+        if (available && !suspended) {
+            if (host.activate(this, portraitRotation)) {
+                host.buttons(this, 0);
+                host.touch(this, false, 0, 0);
+                if (gameMode != 0) output.submit(gameMode, alvr, new int[7]);
+            }
+        } else {
+            host.buttons(this, 0);
+            host.touch(this, false, 0, 0);
+            output.release();
+            host.release(this);
+        }
+    }
+
+    /** Long-press toggle: allow 6DoF head tracking with no assigned controllers. */
+    synchronized void setSixDofWithoutControllers(boolean value) {
+        Cv10ControllerRoles.setSixDofWithoutControllers(context, value);
+        Log.i(TAG, "6DoF without controllers " + (value ? "enabled" : "disabled"));
+        if (!value) return;
+        // The tracker lives in the app module; reach it reflectively (same
+        // APK, package-private entry) instead of adding a module dependency.
+        // It re-checks kit presence, USB permission and the new preference,
+        // and starts the no-optical-template path when controllers are
+        // excluded. Takes effect for head tracking immediately; the native
+        // device picks the capability up at the next session start.
+        try {
+            Class<?> cls = Class.forName(
+                    "org.freedesktop.monado.openxr_runtime.Cv10KitTrackingService");
+            java.lang.reflect.Method autoStart = cls.getDeclaredMethod("autoStart", Context.class);
+            autoStart.setAccessible(true);
+            autoStart.invoke(null, context);
+        } catch (Throwable t) {
+            Log.w(TAG, "6DoF autoStart unavailable", t);
+        }
+    }
+
     @Override public synchronized void buttons(int buttons) {
-        if (allowed() && visible && !suspended && gameMode == 0) host.buttons(this, buttons & Cv10ControllerActions.WIRE_MASK);
+        if (allowed() && visible && !suspended && gameMode == 0 && Cv10ControllerRoles.phonePadAvailable(context)) host.buttons(this, buttons & Cv10ControllerActions.WIRE_MASK);
     }
     @Override public synchronized void touch(boolean active, float x, float y) {
-        if (allowed() && visible && !suspended && gameMode == 0 && Float.isFinite(x) && Float.isFinite(y)) {
+        if (allowed() && visible && !suspended && gameMode == 0 && Cv10ControllerRoles.phonePadAvailable(context) && Float.isFinite(x) && Float.isFinite(y)) {
             host.touch(this, active, Math.max(-1f, Math.min(x, 1f)), Math.max(-1f, Math.min(y, 1f)));
         }
     }
@@ -93,7 +144,7 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
         if (allowed()) updateGamepad(mode, report);
     }
     synchronized void updateGamepad(int mode, int[] report) {
-        if (closed || !visible || suspended || !foreground.getAsBoolean() || mode < 0 || mode > 2 ||
+        if (closed || !visible || suspended || !Cv10ControllerRoles.phonePadAvailable(context) || !foreground.getAsBoolean() || mode < 0 || mode > 2 ||
                 report == null || report.length != 7 || (mode == 2 && !hasPairedPc())) return;
         if (gameMode != mode) {
             output.release();

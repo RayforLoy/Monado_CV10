@@ -40,6 +40,7 @@ final class Cv10PhonePadOverlay {
     private void refreshLayout() {
         if (view == null) return;
         view.setControlLayout(currentLayout());
+        view.setPhoneAvailable(Cv10ControllerRoles.phonePadAvailable(context));
         ui.postDelayed(refresh, 350);
     }
 
@@ -90,6 +91,20 @@ final class Cv10PhonePadOverlay {
                             Log.i(TAG, "Phone controller hands swapped, phoneIsRight=" +
                                     Cv10ControllerRoles.phoneIsRight(context));
                         }
+                        @Override public boolean canSwitchPhone() { return true; }
+                        @Override public boolean canSixDofToggle() { return true; }
+                        @Override public boolean sixDofWithoutControllers() {
+                            return Cv10ControllerRoles.sixDofWithoutControllers(context);
+                        }
+                        @Override public void setSixDofWithoutControllers(boolean value) {
+                            owner.setSixDofWithoutControllers(value);
+                        }
+                        @Override public void switchPhone(int hand) {
+                            owner.switchPhone(hand);
+                            if (view != null) {
+                                view.setPhoneAvailable(Cv10ControllerRoles.phonePadAvailable(context));
+                            }
+                        }
                         @Override public void screenshot() { screenshot.run(); }
                         @Override public int recordingLabel() {
                             return Cv10VrRecording.buttonEnabled() ? Cv10VrRecording.buttonLabel() : 0;
@@ -114,6 +129,7 @@ final class Cv10PhonePadOverlay {
             windowManager = manager;
             view = panel;
             panel.restoreMode(owner.currentMode());
+            panel.setPhoneAvailable(Cv10ControllerRoles.phonePadAvailable(context));
             panel.setSuspended(suspended.getAsBoolean());
             ui.postDelayed(refresh, 350);
             Log.i(TAG, "Controller added to the phone display");

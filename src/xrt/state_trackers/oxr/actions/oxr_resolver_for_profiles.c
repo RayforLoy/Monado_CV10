@@ -212,12 +212,16 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 		oxr_slog(slog, "\n\t\t\t\tOverride failed");
 	}
 
-	// The kit hands keep the SIMPLE_CONTROLLER device name, so the native-name
-	// attempt below would resolve Simple before Touch is ever tried. For the
-	// kit, prefer Touch (Oculus) when the application supplied those bindings;
-	// clients then see handed Touch sources instead of generic WebXR ones.
-	if (cv10_kit && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
-	                                            subaction_path, info)) {
+	// CV10 controllers default to the Oculus Touch profile when the
+	// application supplied those bindings, instead of the generic Simple
+	// controller profile: Touch gives handed sources (separate left/right
+	// paths and inputs) and clients then see handed Touch sources instead
+	// of generic WebXR ones. The kit hands keep the SIMPLE_CONTROLLER
+	// device name, so without this the native-name attempt below would
+	// resolve Simple before Touch is ever tried. Native Huawei/Daydream
+	// bindings and Simple remain fallbacks when no Touch bindings exist.
+	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
+	                                        subaction_path, info)) {
 		return;
 	}
 
@@ -233,27 +237,18 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 		return;
 	}
 
-	// The kit can expose analog inputs through Touch when the application has supplied bindings.
-	if (cv10_kit && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
-	                                            subaction_path, info)) {
-		return;
-	}
-
 	// Use a full generic binding when offered before falling back to Simple.
 	if (cv10_kit && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_GENERIC_CONTROLLER,
 	                                            subaction_path, info)) {
 		return;
 	}
 
-	// Prefer the CV10 controllers' native Simple poses and actions to compatibility rebindings.
+	// Touch was already tried first above; Simple is the fallback before
+	// compatibility rebindings so the native poses still resolve for
+	// Simple-only clients.
 	if (cv10 &&
 	    try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_SIMPLE_CONTROLLER, subaction_path,
 	                               info)) {
-		return;
-	}
-
-	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
-	                                        subaction_path, info)) {
 		return;
 	}
 

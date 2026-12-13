@@ -93,6 +93,9 @@ public class MonadoImpl extends IMonado.Stub {
         cv10Optics.registerOnSharedPreferenceChangeListener(cv10OpticsListener);
         nativeSetCv10IpdMm(Cv10IpdSettings.readOverride(cv10Optics));
         updateRenderSettings(cv10Optics);
+        // Resume runtime log recording if it was left on (e.g. to reproduce
+        // a black screen on this system); no-op when the pref is off.
+        org.freedesktop.monado.auxiliary.Cv10RuntimeLog.startIfEnabled(this.context);
         nativeStartServer(this.context);
     }
 
@@ -145,7 +148,10 @@ public class MonadoImpl extends IMonado.Stub {
 
     @Override
     public ICv10PhonePad connectPhonePad(IBinder clientLife) throws RemoteException {
-        if (!org.freedesktop.monado.auxiliary.Cv10ControllerRoles.enabled(context)) return null;
+        // Even with the phone assigned to neither hand a connection is
+        // returned: the overlay attaches in its closed form (buttons hidden)
+        // so long-press can switch the phone back in. Host activation and
+        // input forwarding are gated on phonePadAvailable() instead.
         // Standard OpenXR Loader clients manage their own activity lifecycle. Their
         // runtime is loaded in-process, so the IPC server cannot always identify
         // them as the focused legacy client; the per-process connection is scoped

@@ -20,6 +20,14 @@
     <string name="cv10_hand_phone">Phone</string>
     <string name="cv10_hand_cf20">CF20</string>
     <string name="cv10_hand_kit">Huawei 6DoF kit</string>
+    <string name="cv10_sixdof_no_controllers">6DoF tracking without controllers</string>
+    <string name="cv10_runtime_log_start">Record runtime log</string>
+    <string name="cv10_runtime_log_stop">Stop runtime log</string>
+    <string name="cv10_runtime_log_started">Recording runtime log to\n%1$s</string>
+    <string name="cv10_runtime_log_stopped">Runtime log saved</string>
+    <string name="cv10_runtime_log_share">Share runtime log</string>
+    <string name="cv10_runtime_log_share_failed">No app available to share the log</string>
+    <string name="cv10_runtime_log_share_selected">Share selected</string>
     <string name="cv10_phone_start">Phone control for OpenXR apps</string>
     <string name="cv10_phone_active">OpenXR phone controller is on</string>
     <string name="cv10_phone_stop">Stop phone controller</string>

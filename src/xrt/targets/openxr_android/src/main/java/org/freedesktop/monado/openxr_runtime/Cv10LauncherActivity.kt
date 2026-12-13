@@ -161,6 +161,12 @@ internal fun Activity.showPhoneRoles() {
             setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
         }
         panel.addView(preview)
+        val sixDofNoControllers = CheckBox(this).apply {
+            text = getString(R.string.cv10_sixdof_no_controllers)
+            isChecked = Cv10ControllerRoles.sixDofWithoutControllers(this@showPhoneRoles)
+            setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
+        }
+        panel.addView(sixDofNoControllers)
         fun updatePreview() {
             preview.text = getString(R.string.cv10_phone_preview,
                 getString(R.string.cv10_phone_left) + ": " + getString(choices[left.selectedItemPosition].first) +
@@ -181,10 +187,14 @@ internal fun Activity.showPhoneRoles() {
                 val leftDevice = choices[left.selectedItemPosition].second
                 val rightDevice = choices[right.selectedItemPosition].second
                 // The dropdowns replace the old show/hide toggle: the phone is in the
-                // arrangement unless both hands explicitly exclude it (Off).
-                val phoneEnabled = leftDevice != Cv10ControllerRoles.DEVICE_NONE ||
-                    rightDevice != Cv10ControllerRoles.DEVICE_NONE
+                // arrangement unless both hands settle on an explicit non-phone
+                // device (Off/CF20/kit) with no Automatic side left to fall back.
+                val phoneEnabled = leftDevice == Cv10ControllerRoles.DEVICE_AUTO ||
+                    rightDevice == Cv10ControllerRoles.DEVICE_AUTO ||
+                    leftDevice == Cv10ControllerRoles.DEVICE_PHONE ||
+                    rightDevice == Cv10ControllerRoles.DEVICE_PHONE
                 Cv10ControllerRoles.saveHandDevices(this, phoneEnabled, leftDevice, rightDevice)
+                Cv10ControllerRoles.setSixDofWithoutControllers(this, sixDofNoControllers.isChecked)
                 Toast.makeText(this, R.string.cv10_phone_saved, Toast.LENGTH_SHORT).show()
                 if (phoneEnabled && !android.provider.Settings.canDrawOverlays(this)) openOverlaySettings()
             }.show()

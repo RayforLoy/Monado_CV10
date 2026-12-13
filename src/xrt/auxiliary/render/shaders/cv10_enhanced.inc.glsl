@@ -30,7 +30,11 @@ vec3 cv10_enhance_colour(vec3 rgb, vec3 neighbours, float radius)
 	float peak = max(enhanced.r, max(enhanced.g, enhanced.b));
 	float vibrance = -0.15 * (peak - dot(enhanced, vec3(1.0 / 3.0)));
 	enhanced = clamp(mix(enhanced, vec3(peak), vibrance), 0.0, 1.0);
-	return mix(enhanced, rgb, radius / CV10_ENHANCED_RADIUS);
+	// Smoothstep falloff: a linear blend leaves a visible circular edge
+	// (halo ring) at the enhanced-region boundary.
+	float t = clamp(radius / CV10_ENHANCED_RADIUS, 0.0, 1.0);
+	t = t * t * (3.0 - 2.0 * t);
+	return mix(enhanced, rgb, t);
 }
 
 vec3 cv10_enhance(sampler2D image, vec3 rgb, vec2 red_uv, vec2 green_uv, vec2 blue_uv,

@@ -434,6 +434,8 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             // state is unchanged, so reposting notifyDevice is harmless.
             listOf(1000L,3000L,8000L).forEach { delay -> ui.postDelayed({ if (isResumed) notifyDevice() }, delay) }
         }
+        button(getString(S.cv10_map_title),readings) { action(R.id.cv10_cf20_mapping) }
+        button(getString(org.freedesktop.monado.ipc.R.string.cv10_pad_layout_title),readings) { action(R.id.cv10_phone_pad_layout) }
         heading(S.desk_system_services)
         if (Cv10RefreshLease.supportedPhone(this)) {
             button(getString(if (authorizingServices) S.desk_setup_busy else S.desk_setup_all), primary = true) {
@@ -661,6 +663,36 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             }
             S.desk_diagnostics -> {
                 row(S.cv10_compat_title) { child(S.cv10_compat_title) }
+                button(getString(if (org.freedesktop.monado.auxiliary.Cv10RuntimeLog.isRecording()) S.cv10_runtime_log_stop else S.cv10_runtime_log_start)) {
+                    val on = org.freedesktop.monado.auxiliary.Cv10RuntimeLog.toggle(this)
+                    val path = org.freedesktop.monado.auxiliary.Cv10RuntimeLog.currentPath()
+                    Toast.makeText(this, if (on) getString(S.cv10_runtime_log_started, path ?: "") else getString(S.cv10_runtime_log_stopped), Toast.LENGTH_LONG).show()
+                    render()
+                }
+                if (org.freedesktop.monado.auxiliary.Cv10RuntimeLog.isRecording()) {
+                    line(getString(S.cv10_runtime_log_started, org.freedesktop.monado.auxiliary.Cv10RuntimeLog.currentPath() ?: ""))
+                }
+                if (org.freedesktop.monado.auxiliary.Cv10RuntimeLog.logFiles(this).isNotEmpty()) {
+                    button(getString(S.cv10_runtime_log_share)) {
+                        val files = org.freedesktop.monado.auxiliary.Cv10RuntimeLog.logFiles(this)
+                        val checked = BooleanArray(files.size) { true }
+                        val items = files.map {
+                            it.name + " · " + ((it.length() + 1023) / 1024).toString() + " KB"
+                        }.toTypedArray()
+                        MaterialAlertDialogBuilder(this).setTitle(S.cv10_runtime_log_share)
+                            .setMultiChoiceItems(items, checked) { _, which, isChecked ->
+                                checked[which] = isChecked
+                            }
+                            .setPositiveButton(S.cv10_runtime_log_share_selected) { _, _ ->
+                                val picked = files.filterIndexed { index, _ -> checked[index] }
+                                if (picked.isEmpty() ||
+                                    !org.freedesktop.monado.auxiliary.Cv10RuntimeLog.share(this, picked)) {
+                                    Toast.makeText(this, S.cv10_runtime_log_share_failed, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            .setNegativeButton(android.R.string.cancel, null).show()
+                    }
+                }
                 button("DisplayPort") { Cv10DisplayPortDiagnostics.showStatus(this) }
             }
             S.desk_lab -> displayLab()

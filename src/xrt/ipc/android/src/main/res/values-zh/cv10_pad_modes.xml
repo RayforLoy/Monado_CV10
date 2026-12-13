@@ -16,4 +16,9 @@
     <string name="pad_try_back">使用系统返回手势或返回键，可重新打开编辑菜单。</string>
     <string name="pad_finish_try">结束试用</string>
     <string name="pad_restore_control">恢复控制</string>
+    <string name="pad_phone_left">手机手柄：左手</string>
+    <string name="pad_phone_right">手机手柄：右手</string>
+    <string name="pad_phone_off">手机手柄：关</string>
+    <string name="pad_off_hint">长按打开控制菜单</string>
+    <string name="pad_sixdof_no_controllers">无手柄时也启用6DoF追踪</string>
 </resources>

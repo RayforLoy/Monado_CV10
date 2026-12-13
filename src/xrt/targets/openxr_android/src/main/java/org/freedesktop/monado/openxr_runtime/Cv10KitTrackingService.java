@@ -22,6 +22,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 
+import org.freedesktop.monado.auxiliary.Cv10ControllerRoles;
+
 import dev.parallax.cv10.LocatorVideo;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -148,6 +150,19 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
      */
     static void autoStart(Context context) {
         if (context == null || trackingRequested()) return;
+        // Both hands pinned away from the kit controllers: seamless 6DoF
+        // head tracking only runs when the user opted in to tracking
+        // without controllers. The opt-in path also skips the optical
+        // hand template, which needs physical hand controllers.
+        boolean kitExcluded = Cv10ControllerRoles.kitControllersExcluded(context);
+        if (kitExcluded && !Cv10ControllerRoles.sixDofWithoutControllers(context)) {
+            Log.i("CV10_6DOF_PROBE", "autoStart skipped: kit controllers excluded by settings");
+            return;
+        }
+        boolean useOemHandSdk = !kitExcluded && Cv10KitHands.configured(context);
+        if (!kitExcluded && !useOemHandSdk) {
+            Log.e("CV10_6DOF_PROBE", "OEM HandSDK is unavailable; check the bundled SNPE model and HIAI adapter");
+        }
         UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
         if (usb == null) return;
         for (UsbDevice device : usb.getDeviceList().values()) {
@@ -161,9 +176,9 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                 Log.i("CV10_6DOF_PROBE", "autoStart requesting spatial optical worker");
                 context.startForegroundService(new Intent(context, Cv10KitTrackingService.class)
                         .putExtra(UsbManager.EXTRA_DEVICE, device)
-                        .putExtra(EXTRA_OPTICAL, true)
+                        .putExtra(EXTRA_OPTICAL, !kitExcluded)
                         .putExtra(EXTRA_CINEMA, false)
-                        .putExtra(EXTRA_HANDS, false));
+                        .putExtra(EXTRA_HANDS, useOemHandSdk));
             } catch (RuntimeException failure) {
                 Log.i("Cv10KitAutoStart", "autoStart failed: " + failure.getMessage());
             }
@@ -190,6 +205,11 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                     device.getProductId() != Cv10KitReport.PRODUCT_ID) continue;
             if (!usb.hasPermission(device)) {
                 requestUsbPermission(context, usb, device);
+                return false;
+            }
+            if (!trackingRequested() && Cv10ControllerRoles.kitControllersExcluded(context)
+                    && !Cv10ControllerRoles.sixDofWithoutControllers(context)) {
+                Log.i("CV10_6DOF_PROBE", "kit controllers excluded and 6DoF-without-controllers is off");
                 return false;
             }
             if (!trackingRequested()) autoStart(context);
@@ -339,7 +359,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                     .getFloat("height", ParallaxRuntimePose.DEFAULT_EYE_HEIGHT_M);
             boolean optical = intent.getBooleanExtra(EXTRA_OPTICAL, false);
             boolean cinema = intent.getBooleanExtra(EXTRA_CINEMA, false);
-            parallax = hands ? null : new ParallaxRuntimePose(eyeHeight, optical, cinema);
+            parallax = (!hands || optical) ? new ParallaxRuntimePose(eyeHeight, optical, cinema) : null;
             worker = new Thread(() -> runTracking(usb, device, hands, optical), "CV10 locator tracking");
             trackingWorker = worker;
             worker.start();
@@ -373,12 +393,13 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     private void runTracking(UsbManager usb, UsbDevice device, boolean useHands, boolean optical) {
         Thread job = Thread.currentThread();
         try {
-            if (!useHands) {
+            if (!useHands || optical) {
                 var visual = parallax;
-                status = visual.cinema() ? "观影模式 · 正在连接双手柄定位器…"
+                status = useHands ? "原厂手柄模型 · 正在启动 SNPE 与 USB 双目…"
+                        : visual.cinema() ? "观影模式 · 正在连接双手柄定位器…"
                         : "Parallax is preparing a stereo reference. Look straight at a bright, textured scene.";
-                var left = new HandPointer(false);
-                var right = new HandPointer(true);
+                var left = useHands ? null : new HandPointer(false);
+                var right = useHands ? null : new HandPointer(true);
                 liveLeftPointer = left;
                 liveRightPointer = right;
                 ParallaxVisualProbe.runRuntime(usb, device,
@@ -386,7 +407,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                         report -> status = report, visual, (report, arrival) -> {
                             leftInput = handInput(report, false, arrival, leftInput, left);
                             rightInput = handInput(report, true, arrival, rightInput, right);
-                        }, optical ? ledTemplate() : null, this);
+                        }, optical ? ledTemplate() : null, this, useHands);
                 return;
             }
             runHuaweiTracking(job, usb, device, useHands);
@@ -533,7 +554,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         return previous;
     }
 
-    private static boolean readHandFrame(Cv10KitHands hands, ByteBuffer output, long deviceNs, long offset) {
+    static boolean readHandFrame(Cv10KitHands hands, ByteBuffer output, long deviceNs, long offset) {
         if (hands.poses(deviceNs, output.array()) != 0) return false;
         for (int entry = 0; entry < 2; entry++) {
             int at = entry * Cv10KitReport.HAND_POSE_BYTES;

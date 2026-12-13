@@ -10,6 +10,8 @@ public final class Cv10ControllerRoles {
     public static final int HAND_AUTO = 0, HAND_RIGHT = 1, HAND_LEFT = 2;
     /** Per-hand device assignments; {@code -1} stored means automatic (legacy arrangement). */
     public static final int DEVICE_AUTO = -1, DEVICE_NONE = 0, DEVICE_PHONE = 1, DEVICE_CF20 = 2, DEVICE_KIT = 3;
+    /** Phone-hand targets for the pad's long-press switch menu. */
+    public static final int PHONE_OFF = 0, PHONE_LEFT = 1, PHONE_RIGHT = 2;
     /** Same window the native driver uses to consider a CF20 report fresh. */
     private static final long CF20_TIMEOUT_NS = 250_000_000L;
     private static volatile long cf20ReportNs;
@@ -113,8 +115,72 @@ public final class Cv10ControllerRoles {
         editor.apply();
     }
 
+    /**
+     * JNI bridge for the native driver's role assignment:
+     * {@code {storedLeft, storedRight, effectiveLeft, effectiveRight}} with
+     * stored values {@code -1} for automatic and effective values already
+     * resolved through the legacy arrangement.
+     */
+    public static int[] handDeviceSelection(Context context) {
+        return new int[] {storedLeftDevice(context), storedRightDevice(context),
+                leftDevice(context), rightDevice(context)};
+    }
+
+    /** Whether the phone can still appear as a hand (pad buttons stay live). */
+    public static boolean phonePadAvailable(Context context) {
+        if (!enabled(context)) return false;
+        if (!handDevicesPinned(context)) return true;
+        return storedLeftDevice(context) == DEVICE_PHONE || storedRightDevice(context) == DEVICE_PHONE
+                || storedLeftDevice(context) == DEVICE_AUTO || storedRightDevice(context) == DEVICE_AUTO;
+    }
+
+    /** Long-press switch menu: move the phone to a hand, or exclude it from both. */
+    public static void setPhoneHand(Context context, int hand) {
+        int left = storedLeftDevice(context), right = storedRightDevice(context);
+        if (hand == PHONE_LEFT) {
+            if (right == DEVICE_PHONE) right = DEVICE_AUTO;
+            saveHandDevices(context, true, DEVICE_PHONE, right);
+        } else if (hand == PHONE_RIGHT) {
+            if (left == DEVICE_PHONE) left = DEVICE_AUTO;
+            saveHandDevices(context, true, left, DEVICE_PHONE);
+        } else {
+            int newLeft = left == DEVICE_PHONE || left == DEVICE_AUTO ? DEVICE_NONE : left;
+            int newRight = right == DEVICE_PHONE || right == DEVICE_AUTO ? DEVICE_NONE : right;
+            saveHandDevices(context, false, newLeft, newRight);
+        }
+    }
+
+    /** Allow 6DoF head tracking even when no hand is assigned a controller. On by default. */
+    public static boolean sixDofWithoutControllers(Context context) {
+        return prefs(context).getBoolean("sixdof_no_controllers", true);
+    }
+
+    public static void setSixDofWithoutControllers(Context context, boolean value) {
+        prefs(context).edit().putBoolean("sixdof_no_controllers", value).apply();
+    }
+
+    /**
+     * Both hands are pinned to explicit non-kit devices: the user excluded
+     * the 6DoF kit controllers from every hand, so seamless 6DoF head
+     * tracking stays off unless {@link #sixDofWithoutControllers} opts in.
+     * Automatic sides never count as excluded (they resolve to the kit
+     * while it is connected).
+     */
+    public static boolean kitControllersExcluded(Context context) {
+        int left = storedLeftDevice(context), right = storedRightDevice(context);
+        return left != DEVICE_AUTO && right != DEVICE_AUTO
+                && left != DEVICE_KIT && right != DEVICE_KIT;
+    }
+
     /** Realtime left/right swap: dual arrangements trade hands, phone-only modes flip too. */
     public static void swapHands(Context context) {
+        // Pinned per-hand devices swap with the hands; automatic sides keep
+        // following the legacy arrangement on the other side.
+        if (storedLeftDevice(context) != DEVICE_AUTO || storedRightDevice(context) != DEVICE_AUTO) {
+            saveHandDevices(context, enabled(context),
+                    storedRightDevice(context), storedLeftDevice(context));
+            return;
+        }
         int mode = storedMode(context);
         int swapped = mode == PHONE_ONLY ? PHONE_ONLY_LEFT
                 : mode == PHONE_ONLY_LEFT ? PHONE_ONLY

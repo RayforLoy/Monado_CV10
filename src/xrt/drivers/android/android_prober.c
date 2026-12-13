@@ -78,19 +78,22 @@ android_prober_autoprobe(struct xrt_auto_prober *xap,
     if (pad) out_xdevs[count++] = pad;
 
 	// Register both kit slots even when the connected kit's controllers are
-	// asleep; the Java tracker reports their data as it arrives.
+	// asleep; the Java tracker reports their data as it arrives. The kit
+	// devices always coexist with the CF20/phone devices below: the role
+	// assignment (cv10_install_controller_roles) decides per hand which
+	// device serves it, so a connected 6DoF kit must not lock the user out
+	// of picking CF20 or the phone in the main menu.
 	if (cv10_kit_connected()) {
 		struct xrt_device *left = cv10_kit_controller_create(out_xdevs[0], false);
 		struct xrt_device *right = cv10_kit_controller_create(out_xdevs[0], true);
 		if (left) out_xdevs[count++] = left;
 		if (right) out_xdevs[count++] = right;
-		if (left || right) return count;
-		// A kit was connected but no kit hand could be created: fall through
-		// to the phone + CF20 combination so the user still has hands.
-		U_LOG_W("CV10 kit controllers unavailable, falling back to phone + CF20.");
+		if (!left && !right) {
+			U_LOG_W("CV10 kit controllers unavailable, continuing with phone + CF20.");
+		}
 	}
 
-	// No kit connected (or kit creation failed): 3DoF phone + CF20.
+	// 3DoF CF20 + phone, also created alongside a connected kit.
 	struct xrt_device *cf20 = cv10_controller_create(out_xdevs[0], false);
 	struct xrt_device *phone = cv10_controller_create(out_xdevs[0], true);
 	if (cf20) out_xdevs[count++] = cf20;
