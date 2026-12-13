@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.freedesktop.monado.openxr_runtime;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -19,6 +20,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 
 import dev.parallax.cv10.LocatorVideo;
 import java.io.IOException;
@@ -101,6 +103,89 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
         for (UsbDevice device : usb.getDeviceList().values()) {
             if (device.getVendorId() == Cv10KitReport.VENDOR_ID
                     && device.getProductId() == Cv10KitReport.PRODUCT_ID) return true;
+        }
+        return false;
+    }
+
+    private static long lastUsbPermRequestNs;
+
+    /**
+     * Ask the system for access to the 6DoF kit. Android revokes USB device
+     * permissions when the APK is reinstalled; without it the kit is
+     * indistinguishable from absent. Rate-limited against dialog spam.
+     */
+    private static void requestUsbPermission(Context context, UsbManager usb, UsbDevice device) {
+        long now = System.nanoTime();
+        if (lastUsbPermRequestNs != 0L && now - lastUsbPermRequestNs < 10_000_000_000L) return;
+        lastUsbPermRequestNs = now;
+        try {
+            Intent callback = new Intent(context.getPackageName() + ".KIT_USB_PERMISSION")
+                    .setPackage(context.getPackageName());
+            PendingIntent pending = PendingIntent.getBroadcast(context, 0, callback,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            usb.requestPermission(device, pending);
+            Log.i("CV10_6DOF_PROBE", "usb permission requested vid=" + device.getVendorId()
+                    + " pid=" + device.getProductId());
+        } catch (Throwable t) {
+            Log.i("CV10_6DOF_PROBE", "usb permission request failed: " + t);
+        }
+    }
+
+    /**
+     * Seamless-connect entry used by the home activity, the application start
+     * hook and the USB receiver: when the kit is attached, start spatial
+     * optical tracking. A missing USB permission triggers the system dialog
+     * instead of silently staying without controllers. No-op when a worker
+     * is already running.
+     */
+    static void autoStart(Context context) {
+        if (context == null || trackingRequested()) return;
+        UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        if (usb == null) return;
+        for (UsbDevice device : usb.getDeviceList().values()) {
+            if (device.getVendorId() != Cv10KitReport.VENDOR_ID ||
+                    device.getProductId() != Cv10KitReport.PRODUCT_ID) continue;
+            if (!usb.hasPermission(device)) {
+                requestUsbPermission(context, usb, device);
+                return;
+            }
+            try {
+                Log.i("CV10_6DOF_PROBE", "autoStart requesting spatial optical worker");
+                context.startForegroundService(new Intent(context, Cv10KitTrackingService.class)
+                        .putExtra(UsbManager.EXTRA_DEVICE, device)
+                        .putExtra(EXTRA_OPTICAL, true)
+                        .putExtra(EXTRA_CINEMA, false)
+                        .putExtra(EXTRA_HANDS, true));
+            } catch (RuntimeException failure) {
+                Log.i("Cv10KitAutoStart", "autoStart failed: " + failure.getMessage());
+            }
+            return;
+        }
+    }
+
+    /**
+     * Capability probe called reflectively by the native side at OpenXR
+     * session start: camera permission granted and the kit attached with USB
+     * permission (requested when missing). Starts the spatial optical worker
+     * so a session opened without the UI button still receives 6DoF data.
+     */
+    static boolean sixDofCapable(Context context) {
+        if (context.checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            Log.i("CV10_6DOF_PROBE", "camera=false: CAMERA permission not granted");
+            return false;
+        }
+        UsbManager usb = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+        if (usb == null) return false;
+        for (UsbDevice device : usb.getDeviceList().values()) {
+            if (device.getVendorId() != Cv10KitReport.VENDOR_ID ||
+                    device.getProductId() != Cv10KitReport.PRODUCT_ID) continue;
+            if (!usb.hasPermission(device)) {
+                requestUsbPermission(context, usb, device);
+                return false;
+            }
+            if (!trackingRequested()) autoStart(context);
+            return true;
         }
         return false;
     }
