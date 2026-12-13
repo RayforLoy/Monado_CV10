@@ -293,7 +293,6 @@ public final class ParallaxVisualProbe {
                                      ParallaxRuntimePose runtime) {
         Cv10KitSlam slam = null;
         long frames = 0, poses = 0;
-        long slamClockOffset = Long.MIN_VALUE;
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         try {
             slam = new Cv10KitSlam(context, parameters);
@@ -317,19 +316,15 @@ public final class ParallaxVisualProbe {
                     if (pose != null) {
                         poses++;
                         var hmd = pose.toHmd();
-                        if (hmd != null) {
+                        if (hmd != null && Math.abs(hmd.x) < 5 && Math.abs(hmd.y) < 5 && Math.abs(hmd.z) < 5) {
                             slamPose = hmd;
-                            // Anchor the SLAM module clock to the host clock at the
-                            // first pose, then timestamp poses by their own clock
-                            // so display prediction compensates solve latency.
-                            // (deviceSeconds is not the locator device clock;
-                            // mapping it through the locator offset misplaced
-                            // samples and the freshness gate dropped them.)
-                            long raw = (long) (pose.deviceSeconds * 1e9);
-                            if (slamClockOffset == Long.MIN_VALUE) {
-                                slamClockOffset = System.nanoTime() - raw;
-                            }
-                            slamPoseNs = raw + slamClockOffset;
+                            // Timestamp by the pushed frame's exposure instant
+                            // (host-mapped): the pose describes that frame, and
+                            // its module clock domain is unrelated to the host.
+                            long exposed = runtime != null
+                                    ? runtime.exposureTime(stereo.frame.deviceNs) : 0;
+                            long now = System.nanoTime();
+                            slamPoseNs = exposed > 0 && exposed <= now ? exposed : now;
                         }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
