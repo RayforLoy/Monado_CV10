@@ -433,7 +433,7 @@ cv10_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns, stru
 		} else if (at_ns > latest) {
 			// Advance to the display time, never extrapolate across a stalled stream.
 			int64_t lead = at_ns - latest;
-			if (lead > 25000000) lead = 25000000;
+			if (lead > 60000000) lead = 60000000;
 			m_predict_relation(&last, lead * 1e-9, out);
 		}
 		return XRT_SUCCESS;

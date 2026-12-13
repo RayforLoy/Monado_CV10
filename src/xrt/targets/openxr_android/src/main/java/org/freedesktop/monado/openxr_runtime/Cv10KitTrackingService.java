@@ -238,7 +238,14 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             out[4] = slam.qy;
             out[5] = slam.qz;
             out[6] = slam.qw;
-            for (int i = 7; i < out.length; i++) out[i] = 0;
+            float[] ang = ParallaxVisualProbe.slamAngVel;
+            float[] lin = ParallaxVisualProbe.slamLinVel;
+            if (out.length >= 13) {
+                out[7] = ang[0]; out[8] = ang[1]; out[9] = ang[2];
+                out[10] = lin[0]; out[11] = lin[1]; out[12] = lin[2];
+            } else {
+                for (int i = 7; i < out.length; i++) out[i] = 0;
+            }
             return slamNs;
         }
         if (visualNs != 0) return visualNs;

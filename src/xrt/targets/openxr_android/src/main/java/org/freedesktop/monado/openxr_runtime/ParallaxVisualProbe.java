@@ -48,6 +48,9 @@ public final class ParallaxVisualProbe {
     /** Latest stock-SLAM head pose (HMD frame), published by the probe thread. */
     static volatile Cv10KitReport.HmdPose slamPose;
     static volatile long slamPoseNs;
+    /** SLAM pose velocities (angular rad/s, linear m/s) for display prediction. */
+    static volatile float[] slamAngVel = {0, 0, 0};
+    static volatile float[] slamLinVel = {0, 0, 0};
     static String handStatus(long now) {
         OpticalHands hands = optical;
         return hands == null ? "双手柄 3DoF · 模拟位置" : hands.status(now);
@@ -293,6 +296,9 @@ public final class ParallaxVisualProbe {
                                      ParallaxRuntimePose runtime) {
         Cv10KitSlam slam = null;
         long frames = 0, poses = 0;
+        Cv10KitReport.HmdPose prevHmd = null;
+        long prevReceiptNs = 0;
+        float[] linVel = {0, 0, 0}, angVel = {0, 0, 0};
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         try {
             slam = new Cv10KitSlam(context, parameters);
@@ -317,11 +323,47 @@ public final class ParallaxVisualProbe {
                         poses++;
                         var hmd = pose.toHmd();
                         if (hmd != null && Math.abs(hmd.x) < 5 && Math.abs(hmd.y) < 5 && Math.abs(hmd.z) < 5) {
+                            long nowNs = System.nanoTime();
+                            if (prevHmd != null && nowNs > prevReceiptNs) {
+                                double dt = (nowNs - prevReceiptNs) * 1e-9;
+                                if (dt >= 0.005 && dt <= 0.5) {
+                                    float[] lin = {
+                                        (float) ((hmd.x - prevHmd.x) / dt),
+                                        (float) ((hmd.y - prevHmd.y) / dt),
+                                        (float) ((hmd.z - prevHmd.z) / dt)};
+                                    float ll = (float) Math.sqrt(lin[0]*lin[0] + lin[1]*lin[1] + lin[2]*lin[2]);
+                                    if (ll > 3f && ll > 0) { lin[0] *= 3f/ll; lin[1] *= 3f/ll; lin[2] *= 3f/ll; }
+                                    // dq = q * conj(prevQ), xyzw order
+                                    float x1=prevHmd.qx, y1=prevHmd.qy, z1=prevHmd.qz, w1=prevHmd.qw;
+                                    float x2=hmd.qx, y2=hmd.qy, z2=hmd.qz, w2=hmd.qw;
+                                    float dw = w2*w1 + x2*x1 + y2*y1 + z2*z1;
+                                    float dx = -w2*x1 + x2*w1 - y2*z1 + z2*y1;
+                                    float dy = -w2*y1 + y2*w1 - z2*x1 + x2*z1;
+                                    float dz = -w2*z1 + z2*w1 - x2*y1 + y2*x1;
+                                    if (dw < 0) { dw=-dw; dx=-dx; dy=-dy; dz=-dz; }
+                                    double angle = 2 * Math.acos(Math.min(1, dw));
+                                    double s = Math.sqrt(Math.max(0, 1 - dw*dw));
+                                    float[] ang = {0, 0, 0};
+                                    if (s > 1e-6 && angle > 1e-9) {
+                                        float k = (float) (angle / (s * dt));
+                                        ang[0]=dx*k; ang[1]=dy*k; ang[2]=dz*k;
+                                    }
+                                    float al = (float) Math.sqrt(ang[0]*ang[0]+ang[1]*ang[1]+ang[2]*ang[2]);
+                                    if (al > 12f && al > 0) { ang[0]*=12f/al; ang[1]*=12f/al; ang[2]*=12f/al; }
+                                    for (int i = 0; i < 3; i++) {
+                                        linVel[i] += 0.5f * (lin[i] - linVel[i]);
+                                        angVel[i] += 0.5f * (ang[i] - angVel[i]);
+                                    }
+                                }
+                            }
+                            prevHmd = hmd;
+                            prevReceiptNs = nowNs;
                             slamPose = hmd;
-                            // Receipt timestamp: the module clock domain is
-                            // unrelated to both host and locator clocks, and
-                            // every attempted mapping made poses go stale.
-                            slamPoseNs = System.nanoTime();
+                            slamLinVel = linVel.clone();
+                            slamAngVel = angVel.clone();
+                            // Receipt minus estimated solve latency (one frame
+                            // period); native prediction extrapolates from here.
+                            slamPoseNs = nowNs - 60_000_000L;
                         }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
