@@ -207,7 +207,13 @@ public final class ParallaxVisualProbe {
                             : Cv10KitReport.stereo(buffer, Cv10KitReport.FRAME_WIDTH, 1);
                     if (stereo == null) return;
                     if (stereo.frame.frameMarker != 0) {
-                        hands.submit(stereo, runtime.exposureTime(stereo.frame.deviceNs));
+                        // Stamp hand frames by host receipt time, not mapped
+                        // exposure time: under load the widened sync window
+                        // accepts device timestamps up to ~1s old, which the
+                        // optical 250ms freshness gate then silently drops.
+                        // The single-threaded optical worker processes in
+                        // arrival order, so receipt times stay monotonic.
+                        hands.submit(stereo, System.nanoTime());
                         return;
                     }
                     if (slamQueue != null && !slamQueue.offer(stereo)) { slamQueue.poll(); slamQueue.offer(stereo); }
