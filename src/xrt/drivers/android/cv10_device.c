@@ -7,6 +7,7 @@
 #include "android/android_globals.h"
 #include "math/m_api.h"
 #include "math/m_imu_3dof.h"
+#include "math/m_predict.h"
 #include "math/m_relation_history.h"
 #include "os/os_threading.h"
 #include "os/os_time.h"
@@ -29,7 +30,12 @@ struct cv10_device
 	struct m_imu_3dof fusion;
 	struct os_thread_helper kit_worker;
 	struct m_relation_history *kit_history;
+	// Protected by kit_worker: keep the last optical position and the IMU-to-optical rotation after a loss.
+	struct xrt_vec3 kit_fallback_position;
+	struct xrt_quat kit_fallback_rotation;
+	bool kit_fallback_used;
 	bool use_kit;
+	bool cinema;
 	_Atomic float eye_height;
 	_Atomic int wear_state;
 };
@@ -75,8 +81,8 @@ cv10_load_java_class(JNIEnv *env, jobject context, const char *class_name)
 	return (jclass)(*env)->CallObjectMethod(env, loader, load, name);
 }
 
-bool
-cv10_kit_mode(const char *method_name)
+static bool
+cv10_kit_query(const char *method_name, bool with_context)
 {
 	JavaVM *vm = (JavaVM *)android_globals_get_vm();
 	jobject context = android_globals_get_context();
@@ -88,8 +94,12 @@ cv10_kit_mode(const char *method_name)
 	if (env && (*env)->PushLocalFrame(env, 16) == JNI_OK) {
 		jclass cls = cv10_load_java_class(env, context, CV10_KIT_TRACKING_SERVICE);
 		if (!jni_error(env) && cls) {
-			jmethodID method = (*env)->GetStaticMethodID(env, cls, method_name, "()Z");
-			if (method) requested = (*env)->CallStaticBooleanMethod(env, cls, method);
+			const char *signature = with_context ? "(Landroid/content/Context;)Z" : "()Z";
+			jmethodID method = (*env)->GetStaticMethodID(env, cls, method_name, signature);
+			if (method) {
+				requested = with_context ? (*env)->CallStaticBooleanMethod(env, cls, method, context)
+				                         : (*env)->CallStaticBooleanMethod(env, cls, method);
+			}
 			if (jni_error(env)) requested = false;
 		}
 		(*env)->PopLocalFrame(env, NULL);
@@ -97,6 +107,35 @@ cv10_kit_mode(const char *method_name)
 	if (env) jni_error(env);
 	if (attached) (*vm)->DetachCurrentThread(vm);
 	return requested;
+}
+
+bool
+cv10_kit_mode(const char *method_name)
+{
+	return cv10_kit_query(method_name, false);
+}
+
+bool
+cv10_kit_connected(void)
+{
+	return cv10_kit_query("kitConnected", true);
+}
+
+bool
+cv10_fixed_view(const struct xrt_device *head)
+{
+	return ((const struct cv10_device *)head)->cinema;
+}
+
+static float
+cv10_kit_height(JNIEnv *env, jclass cls)
+{
+	jmethodID read_height = (*env)->GetStaticMethodID(env, cls, "fallbackEyeHeight", "()F");
+	if (!jni_error(env) && read_height) {
+		float height = (*env)->CallStaticFloatMethod(env, cls, read_height);
+		if (!jni_error(env) && height >= 0.50f && height <= 2.50f) return height;
+	}
+	return CV10_DEFAULT_EYE_HEIGHT_M;
 }
 
 bool
@@ -171,10 +210,16 @@ cv10_kit_worker(void *ptr)
 	// history, so forward every new sample to it.
 	jmethodID head_orientation = (*env)->GetStaticMethodID(env, cls, "setHeadOrientation", "(FFFF)V");
 	jni_error(env);
-	jfloatArray buffer = (*env)->NewFloatArray(env, 7);
+	jfloatArray buffer = (*env)->NewFloatArray(env, 13);
 	if (!buffer) goto done;
+	float height = cv10_kit_height(env, cls);
+	os_thread_helper_lock(&d->kit_worker);
+	d->kit_fallback_position.y = height;
+	os_thread_helper_unlock(&d->kit_worker);
 
 	int64_t previous = 0, last_head = 0;
+	struct xrt_quat correction = {0, 0, 0, 1};
+	const struct xrt_quat identity = {0, 0, 0, 1};
 	while (os_thread_helper_is_running(&d->kit_worker)) {
 		if (head_orientation && d->history) {
 			int64_t head_ns = 0;
@@ -191,8 +236,8 @@ cv10_kit_worker(void *ptr)
 		int64_t time_ns = (*env)->CallStaticLongMethod(env, cls, read, buffer);
 		if (jni_error(env)) break;
 		if (time_ns > previous) {
-			float v[7];
-			(*env)->GetFloatArrayRegion(env, buffer, 0, 7, v);
+			float v[13];
+			(*env)->GetFloatArrayRegion(env, buffer, 0, 13, v);
 			if (jni_error(env)) break;
 			struct xrt_space_relation relation = XRT_SPACE_RELATION_ZERO;
 			relation.pose.position = (struct xrt_vec3){v[0], v[1], v[2]};
@@ -201,13 +246,56 @@ cv10_kit_worker(void *ptr)
 			                          XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 			                          XRT_SPACE_RELATION_POSITION_VALID_BIT |
 			                          XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+			struct xrt_space_relation imu;
+			enum m_relation_history_result imu_result = m_relation_history_get(d->history, time_ns, &imu);
+			os_thread_helper_lock(&d->kit_worker);
+			d->kit_fallback_position = relation.pose.position;
+			bool aligned = imu_result == M_RELATION_HISTORY_RESULT_EXACT ||
+			               imu_result == M_RELATION_HISTORY_RESULT_INTERPOLATED;
+			if (d->kit_fallback_used && aligned) {
+				// Match the orientation actually seen during fallback, at this sample time.
+				struct xrt_quat from, inverse_kit;
+				math_quat_rotate(&d->kit_fallback_rotation, &imu.pose.orientation, &from);
+				math_quat_invert(&relation.pose.orientation, &inverse_kit);
+				math_quat_rotate(&from, &inverse_kit, &correction);
+			}
+			d->kit_fallback_used = false;
+			// Decay only the world-frame alignment error. Live head turns pass through.
+			float angle = 2.0f * acosf(fminf(1.0f, fabsf(correction.w)));
+			if (angle > 0.0007f) {
+				float dt = previous ? fminf(0.025f, (time_ns - previous) * 1e-9f) : 0.0f;
+				float weight = fminf(1.0f - expf(-dt / 0.14f), dt * 0.55f / angle);
+				struct xrt_quat start = correction, raw = relation.pose.orientation;
+				math_quat_slerp(&start, &identity, weight, &correction);
+				math_quat_rotate(&correction, &raw, &relation.pose.orientation);
+			} else {
+				correction = identity;
+			}
+			// Parallax supplies world-space velocities. Legacy providers leave
+			// the extended part of the zero-initialized Java array untouched.
+			struct xrt_vec3 omega = {v[7], v[8], v[9]};
+			struct xrt_vec3 linear = {v[10], v[11], v[12]};
+			if (omega.x || omega.y || omega.z) {
+				math_quat_rotate_vec3(&correction, &omega, &relation.angular_velocity);
+				relation.relation_flags |= XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
+			}
+			if (linear.x || linear.y || linear.z) {
+				relation.linear_velocity = linear;
+				relation.relation_flags |= XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
+			}
+			if (aligned) {
+				struct xrt_quat inverse_imu;
+				math_quat_invert(&imu.pose.orientation, &inverse_imu);
+				math_quat_rotate(&relation.pose.orientation, &inverse_imu, &d->kit_fallback_rotation);
+			}
+			os_thread_helper_unlock(&d->kit_worker);
 			m_relation_history_push(d->kit_history, &relation, time_ns);
 			previous = time_ns;
 		} else if (time_ns == 0 && previous != 0) {
 			m_relation_history_clear(d->kit_history);
 			previous = 0;
 		}
-		os_nanosleep(10000000);
+		os_nanosleep(4000000);
 	}
 done:
 	m_relation_history_clear(d->kit_history);
@@ -239,6 +327,12 @@ cv10_worker(void *ptr)
 	if (!output) goto done;
 	jobject reader = (*env)->NewObject(env, cls, ctor, context);
 	if (jni_error(env) || !reader) goto done;
+	if (d->cinema) {
+		// Latch height before publishing the first IMU sample, including after USB reconnects.
+		jclass kit = cv10_load_java_class(env, context, CV10_KIT_TRACKING_SERVICE);
+		if (!jni_error(env) && kit)
+			atomic_store_explicit(&d->eye_height, cv10_kit_height(env, kit), memory_order_relaxed);
+	}
 	jclass sim = cv10_load_java_class(env, context, "org.freedesktop.monado.openxr_runtime.Cv10SimulationSettings");
 	jmethodID head_sample = jni_error(env) || !sim ? NULL :
 	    (*env)->GetStaticMethodID(env, sim, "headSample", "(Landroid/content/Context;JFFFF)F");
@@ -288,7 +382,7 @@ cv10_worker(void *ptr)
 		rel.relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT | XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 		                     XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT | XRT_SPACE_RELATION_POSITION_VALID_BIT;
 		m_relation_history_push(d->history, &rel, mapped);
-		if (head_sample && !d->use_kit && arrival - last_calibration_sample >= 20000000) {
+		if (head_sample && !d->use_kit && !d->cinema && arrival - last_calibration_sample >= 20000000) {
 			struct xrt_quat q = rel.pose.orientation;
 			jfloat height = (*env)->CallStaticFloatMethod(env, sim, head_sample, context, (jlong)mapped,
 			                                            (jdouble)q.x, (jdouble)q.y, (jdouble)q.z, (jdouble)q.w);
@@ -336,6 +430,11 @@ cv10_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns, stru
 			if (m_relation_history_get(d->kit_history, at_ns, &historic) != M_RELATION_HISTORY_RESULT_INVALID) {
 				*out = historic;
 			}
+		} else if (at_ns > latest) {
+			// Advance to the display time, never extrapolate across a stalled stream.
+			int64_t lead = at_ns - latest;
+			if (lead > 25000000) lead = 25000000;
+			m_predict_relation(&last, lead * 1e-9, out);
 		}
 		return XRT_SUCCESS;
 	}
@@ -345,12 +444,23 @@ cv10_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns, stru
 	int64_t query = at_ns > latest + 50000000 ? latest + 50000000 : at_ns;
 	if (m_relation_history_get(d->history, query, out) != M_RELATION_HISTORY_RESULT_INVALID) {
 		if (d->kit_history) {
-			out->relation_flags &= ~XRT_SPACE_RELATION_POSITION_VALID_BIT;
+			struct xrt_quat rotation;
+			os_thread_helper_lock(&d->kit_worker);
+			out->pose.position = d->kit_fallback_position;
+			rotation = d->kit_fallback_rotation;
+			d->kit_fallback_used = true;
+			os_thread_helper_unlock(&d->kit_worker);
+			struct xrt_quat orientation = out->pose.orientation;
+			struct xrt_vec3 angular_velocity = out->angular_velocity;
+			math_quat_rotate(&rotation, &orientation, &out->pose.orientation);
+			math_quat_rotate_vec3(&rotation, &angular_velocity, &out->angular_velocity);
+			out->relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT;
+			out->relation_flags &= ~XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
 		} else {
 			float eye_height = atomic_load_explicit(&d->eye_height, memory_order_relaxed);
 			// Cv10SimulationSettings.headSample returns negative height for a fixed head origin.
-			if (eye_height < 0.0f) {
-				out->pose.position = (struct xrt_vec3){0, -eye_height, 0};
+			if (d->cinema || eye_height < 0.0f) {
+				out->pose.position = (struct xrt_vec3){0, fabsf(eye_height), 0};
 			} else {
 				cv10_head_model_apply(eye_height, out);
 			}
@@ -447,12 +557,16 @@ cv10_device_create(void)
 	// The simulated pose already has floor-relative height, so there is no nominal origin lift.
 	u_tracking_origin_init(xdev->tracking_origin, XRT_TRACKING_TYPE_OTHER, "Huawei CV10 IMU");
 	atomic_init(&d->eye_height, CV10_DEFAULT_EYE_HEIGHT_M);
+	d->kit_fallback_position = (struct xrt_vec3){0, CV10_DEFAULT_EYE_HEIGHT_M, 0};
+	d->kit_fallback_rotation = (struct xrt_quat){0, 0, 0, 1};
 	// Prefer 6DoF whenever a complete locator kit is available (auto-started
 	// by the capability probe), or when the user already started the service.
-	// Otherwise stay on the USB-IMU 3DoF path.
+	// Otherwise stay on the USB-IMU 3DoF path. Cinema (fixed-view) mode keeps
+	// the reference frame constant for the entire device lifetime.
+	d->cinema = cv10_kit_mode("cinemaRequested");
 	bool six_dof_capable = cv10_kit_six_dof_capable();
 	bool tracking_requested = cv10_kit_mode("trackingRequested");
-	d->use_kit = six_dof_capable || tracking_requested;
+	d->use_kit = !d->cinema && (six_dof_capable || tracking_requested);
 	U_LOG_E("CV10 tracking path: %s (sixDofCapable=%d, trackingRequested=%d)",
 	        d->use_kit ? "6DoF locator kit" : "3DoF USB-IMU fallback",
 	        six_dof_capable ? 1 : 0, tracking_requested ? 1 : 0);

@@ -922,6 +922,7 @@ enum xrt_device_name
 
 	XRT_DEVICE_HUAWEI_CONTROLLER,
 	XRT_DEVICE_CV10_PHONE,
+	XRT_DEVICE_CV10_KIT,
 };
 
 /*!

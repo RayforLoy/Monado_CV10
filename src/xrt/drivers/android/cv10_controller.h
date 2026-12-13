@@ -23,7 +23,7 @@ void
 cv10_install_controller_roles(struct xrt_system_devices *xsysd);
 
 struct xrt_device *
-cv10_kit_controller_create(struct xrt_tracking_origin *origin, bool right);
+cv10_kit_controller_create(struct xrt_device *head, bool right);
 
 struct xrt_device *
 cv10_gamepad_create(struct xrt_device *head);

@@ -77,42 +77,20 @@ android_prober_autoprobe(struct xrt_auto_prober *xap,
     struct xrt_device *pad = cv10_gamepad_create(out_xdevs[0]);
     if (pad) out_xdevs[count++] = pad;
 
-	// The head already probed kit capability; pass that result to the Java config,
-	// which combines it with the user's saved mode and applies the auto-fallback.
-	// Keeping the decision in Java lets the no-device self-test exercise the exact
-	// same function the prober uses.
-	bool kit_capable = out_xdevs[0]->supported.position_tracking;
-	int layout = cv10_controller_layout(kit_capable);
-	struct xrt_tracking_origin *origin = out_xdevs[0]->tracking_origin;
-	U_LOG_I("CV10 controller layout: %d (kitCapable=%d)", layout, kit_capable ? 1 : 0);
-
-	if (layout == CV10_LAYOUT_KIT_PAIR || layout == CV10_LAYOUT_KIT_ONE_PHONE) {
-		struct xrt_device *right = cv10_kit_controller_create(origin, true);
-		if (layout == CV10_LAYOUT_KIT_PAIR) {
-			struct xrt_device *left = cv10_kit_controller_create(origin, false);
-			if (left) out_xdevs[count++] = left;
-			if (left || right) {
-				if (right) out_xdevs[count++] = right;
-				return count;
-			}
-		} else if (right) {
-			// Right kit hand + left phone. Phone keeps its full button set via
-			// the companion buttons device, as in the 3DoF path.
-			out_xdevs[count++] = right;
-			struct xrt_device *phone = cv10_controller_create(out_xdevs[0], true);
-			if (phone) {
-				out_xdevs[count++] = phone;
-				struct xrt_device *buttons = cv10_phone_buttons_create(out_xdevs[0]);
-				if (buttons) out_xdevs[count++] = buttons;
-			}
-			return count;
-		}
-		// A kit layout was requested but no kit hand could be created: fall
-		// through to the phone + CF20 combination so the user still has hands.
+	// Register both kit slots even when the connected kit's controllers are
+	// asleep; the Java tracker reports their data as it arrives.
+	if (cv10_kit_connected()) {
+		struct xrt_device *left = cv10_kit_controller_create(out_xdevs[0], false);
+		struct xrt_device *right = cv10_kit_controller_create(out_xdevs[0], true);
+		if (left) out_xdevs[count++] = left;
+		if (right) out_xdevs[count++] = right;
+		if (left || right) return count;
+		// A kit was connected but no kit hand could be created: fall through
+		// to the phone + CF20 combination so the user still has hands.
 		U_LOG_W("CV10 kit controllers unavailable, falling back to phone + CF20.");
 	}
 
-	// CV10_LAYOUT_PHONE_CF20 (and every failed kit fallback): 3DoF phone + CF20.
+	// No kit connected (or kit creation failed): 3DoF phone + CF20.
 	struct xrt_device *cf20 = cv10_controller_create(out_xdevs[0], false);
 	struct xrt_device *phone = cv10_controller_create(out_xdevs[0], true);
 	if (cf20) out_xdevs[count++] = cf20;

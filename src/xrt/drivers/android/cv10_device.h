@@ -16,7 +16,13 @@ struct xrt_device *
 cv10_device_create(void);
 
 bool
+cv10_fixed_view(const struct xrt_device *head);
+
+bool
 cv10_kit_mode(const char *method_name);
+
+bool
+cv10_kit_connected(void);
 
 bool
 cv10_kit_six_dof_capable(void);

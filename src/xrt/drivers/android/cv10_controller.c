@@ -32,9 +32,9 @@
 // 32: per-source aim pitch in degrees.
 #define CV10_AIM_PITCH_REPORT_INDEX 32
 #define CV10_CONTROLLER_REPORT_FLOATS (CV10_AIM_PITCH_REPORT_INDEX + 1)
-// 6DoF kit readHand() extension: 0..9 as before, 10 trigger, 11 grip, 12/13 stick, 14 buttons,
-// 15 touches.
-#define CV10_KIT_REPORT_FLOATS 16
+// 6DoF kit readHand() extension: 0..9 as before, 10 trigger, 11 grip, 12/13 stick,
+// 14 stick click, 15 Home, 16 confirm, 17..19 optical ring position (Parallax layout).
+#define CV10_KIT_REPORT_FLOATS 20
 #define CV10_CF20_POSE_BATCH_CAPACITY 16 // Matches Cv10Cf20PoseQueue.CAPACITY.
 #define CV10_CONTROLLER_PREDICTION_NS (20 * U_TIME_1MS_IN_NS)
 #define CV10_CF20_CLOCK_ALLOWANCE_NS (12 * U_TIME_1MS_IN_NS)
@@ -191,13 +191,19 @@ struct cv10_controller
 	bool select;
 	bool menu;
 	bool orientation_valid;
+	bool kit_pointer;
+	float kit_height_m;
+	bool capture_heading;
+	struct xrt_quat pointer_heading;
+	int64_t ring_local_ns;
+	struct xrt_vec3 ring_local;
+	int64_t ring_ns;
+	struct xrt_vec3 ring_position;
+	bool ring_world_tracked;
+	int64_t grip_display_ns, ring_return_ns;
+	struct xrt_vec3 grip_display, ring_return_from;
 	bool phone;
 	bool phone_aims_from_top_edge;
-	// Latest 6DoF kit HID controls. Trigger/grip arrive normalized to 0..1 by the Java tracker
-	// (kitAnalog), the stick is still the vendor SDK's 0..1 value.
-	float kit_trigger, kit_grip, kit_stick_x, kit_stick_y;
-	uint32_t kit_buttons;
-	uint32_t kit_touches;
 	int battery_percent;
 	struct xrt_input samples[CV10_TOTAL_INPUT_COUNT];
 	int mode;
@@ -243,6 +249,8 @@ clear_pose_history_locked(struct cv10_controller *d)
 	m_relation_history_clear(d->history);
 	if (d->phone_grip_history) m_relation_history_clear(d->phone_grip_history);
 	d->pose_ns = 0;
+	d->ring_local_ns = d->ring_ns = 0;
+	d->grip_display_ns = d->ring_return_ns = 0;
 	d->arm = (struct cv10_arm_model){0};
 	d->cf20_pose = (struct cv10_cf20_pose_filter){0};
 	cv10_cf20_pose_cache_clear(&d->grip_cache);
@@ -426,82 +434,39 @@ push_cf20_pose_locked(struct cv10_controller *d, const float *quaternion, int64_
 	d->pose_ns = pose_ns;
 }
 
-// Publish the 6DoF kit's Touch-profile controls. Called from both the HID report path and
-// update_inputs(): the out-of-process OpenXR state tracker does not call update_inputs() for
-// controllers, so the report path must keep these inputs in sync itself. ALVR's Quest bindings
-// read these names; the launcher keeps using the Simple select/menu inputs.
+// Publish the 6DoF kit's Touch-profile controls into the sample slots. The Parallax Java
+// tracker already applies the stick deadzone and publishes trigger/grip normalized to 0..1,
+// stick in -1..1, and stick-click/Home/confirm as separate boolean slots (14/15/16).
 static void
-kit_update_inputs_locked(struct cv10_controller *d, bool fresh)
+update_kit_inputs(struct cv10_controller *d, const float *values, int64_t ns)
 {
-	struct xrt_input *in = d->base.inputs;
-	const uint32_t buttons = fresh ? d->kit_buttons : 0;
-	const uint32_t touches = fresh ? d->kit_touches : 0;
-	const bool confirm = (buttons & CV10_KIT_BUTTON_CONFIRM) != 0;
-	const bool back = (buttons & CV10_KIT_BUTTON_BACK) != 0;
-	const bool home = (buttons & CV10_KIT_BUTTON_HOME) != 0;
-	const bool stick_click = (buttons & CV10_KIT_BUTTON_STICK_CLICK) != 0;
-	// 0x22 bit0 (gripTouch) is a grip/contact state, not the trigger: the motion3/motion4 HID
-	// captures keep it high for 34-44% of a normal session. Driving the analog trigger to 1.0
-	// from it therefore pinned ALVR's trigger on. Trust the 0x19 analog travel (normalized in
-	// kitAnalog) and use the real 0x21 bit4 contact for trigger/touch.
-	const bool trigger_contact = (touches & CV10_KIT_TOUCH_TRIGGER) != 0;
-	const float trigger_value = fresh ? fminf(fmaxf(d->kit_trigger, 0.0f), 1.0f) : 0.0f;
-	const float grip_value = fresh ? fminf(fmaxf(d->kit_grip, 0.0f), 1.0f) : 0.0f;
-	const bool trigger = trigger_value > 0.0f || (fresh && trigger_contact);
-	float sx = fresh ? d->kit_stick_x * 2.0f - 1.0f : 0.0f;
-	float sy = fresh ? d->kit_stick_y * 2.0f - 1.0f : 0.0f;
-	// OpenXR requires thumbstick components in [-1, 1]. Clamp first, then apply a radial
-	// deadzone (with rescale so the edge does not jump) to remove the resting offset that
-	// ALVR would otherwise forward straight into SteamVR.
-	sx = fminf(fmaxf(sx, -1.0f), 1.0f);
-	sy = fminf(fmaxf(sy, -1.0f), 1.0f);
-	const float mag = sqrtf(sx * sx + sy * sy);
-	if (mag <= CV10_KIT_STICK_DEADZONE) {
-		sx = 0.0f;
-		sy = 0.0f;
-	} else {
-		const float out_mag =
-		    fminf((mag - CV10_KIT_STICK_DEADZONE) / (1.0f - CV10_KIT_STICK_DEADZONE), 1.0f);
-		sx *= out_mag / mag;
-		sy *= out_mag / mag;
+	struct xrt_input *samples = d->samples;
+	set_scalar_input(&samples[CV10_KIT_TRIGGER_VALUE], values[10], ns);
+	cv10_set_button(&samples[CV10_KIT_TRIGGER_TOUCH], values[10] > 0, ns);
+	set_scalar_input(&samples[CV10_KIT_SQUEEZE_VALUE], values[11], ns);
+	struct xrt_input *stick = &samples[CV10_KIT_THUMBSTICK];
+	if (!stick->active || stick->value.vec2.x != values[12] || stick->value.vec2.y != values[13]) {
+		stick->timestamp = ns;
 	}
-	const bool stick_touch = stick_click || (touches & CV10_KIT_TOUCH_STICK) != 0 ||
-	                         sx * sx + sy * sy > 0.25f * 0.25f;
-	const int64_t ts = d->report_ns;
-
-	in[CV10_KIT_TRIGGER_VALUE].value.vec1.x = trigger_value;
-	in[CV10_KIT_SQUEEZE_VALUE].value.vec1.x = grip_value;
-	in[CV10_KIT_THUMBSTICK].value.vec2 = (struct xrt_vec2){sx, sy};
-
-	const struct
-	{
-		enum cv10_kit_input index;
-		bool value;
-	} booleans[] = {
-	    {CV10_KIT_TRIGGER_TOUCH, trigger || (touches & CV10_KIT_TOUCH_TRIGGER) != 0},
-	    {CV10_KIT_THUMBSTICK_CLICK, stick_click},
-	    {CV10_KIT_THUMBSTICK_TOUCH, stick_touch},
-	    {CV10_KIT_A_CLICK, confirm},
-	    {CV10_KIT_A_TOUCH, confirm || (touches & CV10_KIT_TOUCH_CONFIRM) != 0},
-	    {CV10_KIT_B_CLICK, back},
-	    {CV10_KIT_B_TOUCH, back || (touches & CV10_KIT_TOUCH_BACK) != 0},
-	    {CV10_KIT_X_CLICK, confirm},
-	    {CV10_KIT_X_TOUCH, confirm || (touches & CV10_KIT_TOUCH_CONFIRM) != 0},
-	    {CV10_KIT_Y_CLICK, back},
-	    {CV10_KIT_Y_TOUCH, back || (touches & CV10_KIT_TOUCH_BACK) != 0},
-	    {CV10_KIT_MENU_CLICK, back},
-	    {CV10_KIT_SYSTEM_CLICK, home},
-	    {CV10_KIT_THUMBREST_TOUCH, false},
-	};
-	for (size_t i = 0; i < ARRAY_SIZE(booleans); i++) {
-		in[booleans[i].index].value.boolean = booleans[i].value;
-	}
-	// One pass gives every kit input the same freshness, so an offline hand cannot leave a
-	// stale pressed button behind.
-	for (unsigned i = CV10_KIT_TRIGGER_VALUE; i < CV10_KIT_INPUT_COUNT; i++) {
-		in[i].active = fresh;
-		in[i].timestamp = ts;
-	}
+	stick->value.vec2 = (struct xrt_vec2){values[12], values[13]};
+	stick->active = true;
+	const bool confirm = values[16] != 0;
+	const bool back = values[6] != 0;
+	const bool stick_click = values[14] != 0;
+	cv10_set_button(&samples[CV10_KIT_THUMBSTICK_CLICK], stick_click, ns);
+	cv10_set_button(&samples[CV10_KIT_THUMBSTICK_TOUCH],
+	                stick_click || values[12] * values[12] + values[13] * values[13] > 0.0625f, ns);
+	cv10_set_button(&samples[CV10_KIT_A_CLICK], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_A_TOUCH], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_B_CLICK], back, ns);
+	cv10_set_button(&samples[CV10_KIT_B_TOUCH], back, ns);
+	cv10_set_button(&samples[CV10_KIT_X_CLICK], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_X_TOUCH], confirm, ns);
+	cv10_set_button(&samples[CV10_KIT_Y_CLICK], back, ns);
+	cv10_set_button(&samples[CV10_KIT_Y_TOUCH], back, ns);
+	cv10_set_button(&samples[CV10_KIT_MENU_CLICK], back, ns);
+	cv10_set_button(&samples[CV10_KIT_SYSTEM_CLICK], values[15] != 0, ns);
+	cv10_set_button(&samples[CV10_KIT_THUMBREST_TOUCH], false, ns);
 }
 
 
@@ -528,10 +493,7 @@ update_report_with_poses(struct cv10_controller *d,
 		d->secondary_requested = false;
 		d->select = false;
 		d->menu = false;
-		d->kit_trigger = d->kit_grip = 0.0f;
-		d->kit_stick_x = d->kit_stick_y = 0.5f;
-		d->kit_buttons = 0;
-		d->kit_touches = 0;
+		d->menu = false;
 	} else {
 		const bool phone = d->phone;
 		// Touch and button events can arrive between two orientation callbacks.
@@ -546,25 +508,24 @@ update_report_with_poses(struct cv10_controller *d,
 			update_touch_profile(d, values, input_ns);
 			d->aim_pitch_degrees = values[CV10_AIM_PITCH_REPORT_INDEX];
 		} else {
-			// readHand() extension: trigger/grip/stick/buttons behind the original ten floats.
-			d->kit_trigger = values[10];
-			d->kit_grip = values[11];
-			d->kit_stick_x = values[12];
-			d->kit_stick_y = values[13];
-			d->kit_buttons = (uint32_t)values[14];
-			d->kit_touches = (uint32_t)values[15];
+			update_kit_inputs(d, values, input_ns);
 		}
 		const float yaw = (!d->kit && !phone) ? values[8] : 0.0f;
 		const bool fixed_position = !d->kit && !phone && values[9] != 0;
 		const uint16_t link_epoch = (!d->kit && !phone) ? (uint16_t)values[13] : 0;
-		const uint16_t home_epoch = !d->kit ? (uint16_t)values[14] : 0;
+		// Kit field 4: 0 unavailable, 1 optical pose, 2 IMU pointer with optional optical ring.
+		const bool pointer = d->kit && values[4] == 2;
+		// In pointer reports slot 8 carries the signed world-up correction, in metres.
+		d->kit_height_m = pointer && isfinite(values[8]) && fabsf(values[8]) <= 0.20f ? values[8] : 0.0f;
+		const uint16_t home_epoch = pointer ? (uint16_t)values[7] : !d->kit ? (uint16_t)values[14] : 0;
 		const bool moved_origin = fixed_position &&
 		    (d->fixed_origin.x != values[10] || d->fixed_origin.y != values[11] || d->fixed_origin.z != values[12]);
-		const bool reset_pose = d->cf20_yaw != yaw || d->fixed_position != fixed_position || moved_origin ||
+		const bool reset_pose = d->kit_pointer != pointer || d->cf20_yaw != yaw || d->fixed_position != fixed_position || moved_origin ||
 		                        d->link_epoch != link_epoch || d->home_epoch != home_epoch;
 		if (reset_pose) {
 			clear_pose_history_locked(d);
 			d->report_ns = 0;
+			d->kit_pointer = pointer;
 			d->fixed_position = fixed_position;
 			d->cf20_yaw = yaw;
 			d->link_epoch = link_epoch;
@@ -604,7 +565,10 @@ update_report_with_poses(struct cv10_controller *d,
 			relation.relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
 			                          XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 			                          XRT_SPACE_RELATION_POSITION_VALID_BIT;
-			if (d->kit) {
+			if (pointer) {
+				if (d->pose_ns == 0) d->capture_heading = true;
+				relation.relation_flags &= ~XRT_SPACE_RELATION_POSITION_VALID_BIT;
+			} else if (d->kit) {
 				relation.pose.position = (struct xrt_vec3){values[7], values[8], values[9]};
 				relation.relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
 			} else if (phone) {
@@ -652,7 +616,11 @@ update_report_with_poses(struct cv10_controller *d,
 			d->base.inputs[CV10_PHONE_ALVR_GRIP].timestamp = d->pose_ns;
 		}
 		if (d->kit) {
-			kit_update_inputs_locked(d, report_fresh);
+			for (unsigned i = CV10_KIT_TRIGGER_VALUE; i < CV10_KIT_INPUT_COUNT; i++) {
+				d->base.inputs[i].active = report_fresh && d->samples[i].active;
+				d->base.inputs[i].timestamp = d->samples[i].timestamp;
+				d->base.inputs[i].value = d->samples[i].value;
+			}
 		}
 	}
 	os_thread_helper_unlock(&d->worker);
@@ -664,6 +632,46 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 	update_report_with_poses(d, timestamp, pose_ns, values, NULL, NULL, 0);
 }
 
+// The poller can outlive the HMD during teardown. Only copy the local observation here.
+static void
+kit_ring_sample(struct cv10_controller *d, int64_t sample_ns, const float *values)
+{
+	if (!report_is_fresh(sample_ns)) return;
+	os_thread_helper_lock(&d->worker);
+	if (d->kit_pointer && sample_ns > d->ring_local_ns) {
+		d->ring_local = (struct xrt_vec3){values[17], values[18], values[19]};
+		d->ring_local_ns = sample_ns;
+	}
+	os_thread_helper_unlock(&d->worker);
+}
+
+// Called under the controller lock during an active pose query. Resolve once at exposure time.
+static bool
+kit_reference_tracked(struct cv10_controller *d, const struct xrt_space_relation *head)
+{
+	// A measured grip in cinema mode only needs a tracked rotation about the fixed eye point.
+	if (cv10_fixed_view(d->head))
+		return (head->relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT) &&
+		       (head->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
+	return (head->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+}
+
+static void
+resolve_ring_locked(struct cv10_controller *d)
+{
+	int64_t ns = d->ring_local_ns;
+	if (ns <= d->ring_ns || !report_is_fresh(ns)) return;
+	struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
+	if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, ns, &head) != XRT_SUCCESS ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT)) return;
+	math_quat_rotate_vec3(&head.pose.orientation, &d->ring_local, &d->ring_position);
+	math_vec3_accum(&head.pose.position, &d->ring_position);
+	d->ring_world_tracked = kit_reference_tracked(d, &head);
+	d->ring_ns = ns;
+}
+
+
 static void
 kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 {
@@ -671,11 +679,12 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 	if (clear_exception(env) || !cls) return;
 	jmethodID read = (*env)->GetStaticMethodID(env, cls, "readHand", "(Z[F[J)J");
 	if (!read) return;
-	// 0..9: quat, tracked flag, Simple select/menu, position. 10..15: trigger, grip,
-	// stick X/Y, button mask, touch mask (see Cv10KitTrackingService.readHand).
+	// 0..9: quat, tracked/type flag, Simple select/menu, position or epoch/height.
+	// 10..16: trigger, grip, stick X/Y, stick click, Home, confirm. 17..19: optical ring.
 	jfloatArray buffer = (*env)->NewFloatArray(env, CV10_KIT_REPORT_FLOATS);
 	if (!buffer) return;
-	jlongArray pose_time = (*env)->NewLongArray(env, 1);
+	jlongArray pose_time = (*env)->NewLongArray(env, 2);
+	int64_t last_ring = 0;
 	if (!pose_time) return;
 	while (os_thread_helper_is_running(&d->worker)) {
 		int64_t java_timestamp = (*env)->CallStaticLongMethod(env, cls, read, (jboolean)d->right, buffer, pose_time);
@@ -688,13 +697,17 @@ kit_controller_reports(struct cv10_controller *d, JNIEnv *env, jobject context)
 		int64_t timestamp = java_timestamp > 0 ? os_monotonic_get_ns() : 0;
 		if (timestamp > 0) {
 			float values[CV10_KIT_REPORT_FLOATS];
-			jlong pose_ns;
+			jlong times[2];
 			(*env)->GetFloatArrayRegion(env, buffer, 0, CV10_KIT_REPORT_FLOATS, values);
 			if (clear_exception(env)) break;
-			(*env)->GetLongArrayRegion(env, pose_time, 0, 1, &pose_ns);
+			(*env)->GetLongArrayRegion(env, pose_time, 0, 2, times);
 			if (clear_exception(env)) break;
-			int64_t native_pose_ns = report_is_fresh((int64_t)pose_ns) ? (int64_t)pose_ns : timestamp;
+			int64_t native_pose_ns = report_is_fresh((int64_t)times[0]) ? (int64_t)times[0] : timestamp;
 			update_report(d, timestamp, native_pose_ns, values);
+			if (times[1] > last_ring) {
+				kit_ring_sample(d, times[1], values);
+				last_ring = times[1];
+			}
 		} else {
 			update_report(d, 0, 0, NULL);
 		}
@@ -850,7 +863,7 @@ controller_update_inputs(struct xrt_device *xdev)
 	xdev->inputs[CV10_AIM].timestamp = d->pose_ns;
 	xdev->inputs[CV10_MODEL].active = (d->kit || d->phone) ? tracked : fresh;
 	xdev->inputs[CV10_MODEL].timestamp = d->pose_ns;
-	if (!d->kit) {
+	{
 		const unsigned end = xdev->input_count;
 		for (unsigned i = CV10_PAD_CLICK; i < end; ++i) {
 			const struct xrt_input *value = &d->samples[i];
@@ -863,12 +876,93 @@ controller_update_inputs(struct xrt_device *xdev)
 		xdev->inputs[CV10_PHONE_ALVR_GRIP].active = tracked;
 		xdev->inputs[CV10_PHONE_ALVR_GRIP].timestamp = d->pose_ns;
 	}
-	if (d->kit) {
-		kit_update_inputs_locked(d, fresh);
-	}
 	os_thread_helper_unlock(&d->worker);
 	return XRT_SUCCESS;
 }
+
+// Keep IMU aiming independent of optical acquisition and loss.
+static void
+place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_relation *out)
+{
+	struct xrt_space_relation head = XRT_SPACE_RELATION_ZERO;
+	if (xrt_device_get_tracked_pose(d->head, XRT_INPUT_GENERIC_HEAD_POSE, at_ns, &head) != XRT_SUCCESS ||
+	    !(head.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT)) {
+		out->relation_flags = 0;
+		return;
+	}
+	const struct xrt_vec3 up = {0, 1, 0}, forward = {0, 0, -1};
+	struct xrt_vec3 gaze;
+	math_quat_rotate_vec3(&head.pose.orientation, &forward, &gaze);
+	if (d->capture_heading) {
+		math_quat_from_angle_vector(atan2f(-gaze.x, -gaze.z), &up, &d->pointer_heading);
+		d->capture_heading = false;
+	}
+	struct xrt_quat relative = out->pose.orientation;
+	math_quat_rotate(&d->pointer_heading, &relative, &out->pose.orientation);
+	const struct xrt_vec3 shoulder = {d->right ? 0.19f : -0.19f, -0.18f, -0.21f};
+	const struct xrt_vec3 reach = {0, 0, -0.24f};
+	struct xrt_vec3 wrist, arm;
+	math_quat_rotate_vec3(&d->pointer_heading, &shoulder, &wrist);
+	math_quat_rotate_vec3(&out->pose.orientation, &reach, &arm);
+	out->pose.position = head.pose.position;
+	math_vec3_accum(&wrist, &out->pose.position);
+	math_vec3_accum(&arm, &out->pose.position);
+	out->relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
+	                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
+	                      (head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
+	int64_t previous_ring_ns = d->ring_ns;
+	resolve_ring_locked(d);
+	// Tracking expires at 130 ms. Hold the last grip for 50 ms more before easing to the wrist.
+	const int64_t now = os_monotonic_get_ns();
+	const int64_t age = now - d->ring_ns;
+	if (d->ring_ns != previous_ring_ns && now - previous_ring_ns > 180 * U_TIME_1MS_IN_NS &&
+	    d->grip_display_ns && now - d->grip_display_ns < 100 * U_TIME_1MS_IN_NS) {
+		d->ring_return_ns = now;
+		d->ring_return_from = d->grip_display;
+	}
+	if (d->ring_ns && age >= 0 && age < 360 * U_TIME_1MS_IN_NS) {
+		const float t = fminf(1.0f, (360.0f - age * 1e-6f) / 180.0f);
+		const float blend = t * t * (3.0f - 2.0f * t);
+		struct xrt_vec3 *pos = &out->pose.position;
+		pos->x += blend * (d->ring_position.x - pos->x);
+		pos->y += blend * (d->ring_position.y - pos->y);
+		pos->z += blend * (d->ring_position.z - pos->z);
+		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked && kit_reference_tracked(d, &head))
+			out->relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+	}
+	// A grip that had faded to the estimated wrist must also ease back on reacquisition.
+	// Use wall time, not poll count: aim and grip may be queried in either order.
+	if (d->ring_return_ns && now - d->ring_return_ns < 180 * U_TIME_1MS_IN_NS) {
+		float t = (now - d->ring_return_ns) / (180.0f * U_TIME_1MS_IN_NS);
+		float remain = 1.0f - t * t * (3.0f - 2.0f * t);
+		struct xrt_vec3 *p = &out->pose.position;
+		p->x += remain * (d->ring_return_from.x - p->x);
+		p->y += remain * (d->ring_return_from.y - p->y);
+		p->z += remain * (d->ring_return_from.z - p->z);
+	} else if (d->ring_return_ns) {
+		d->ring_return_ns = 0;
+	} else if (d->ring_ns && age >= 0 && age < 130 * U_TIME_1MS_IN_NS &&
+	           d->grip_display_ns && now - d->grip_display_ns < 60 * U_TIME_1MS_IN_NS) {
+		// Suppress short world-space jumps when a head turn moves the
+		// camera-relative ring fit. Follow deliberate reach without a slow tail.
+		struct xrt_vec3 *p = &out->pose.position;
+		float x = p->x - d->grip_display.x;
+		float y = p->y - d->grip_display.y;
+		float z = p->z - d->grip_display.z;
+		float motion = fminf(1.0f, (x*x + y*y + z*z) / (0.018f * 0.018f));
+		float tau = 0.040f - 0.035f * motion;
+		float remaining = expf(-(now - d->grip_display_ns) * 1e-9f / tau);
+		p->x -= remaining * x;
+		p->y -= remaining * y;
+		p->z -= remaining * z;
+	}
+	d->grip_display = out->pose.position;
+	d->grip_display_ns = now;
+	// Apply once, after optical/estimated blending and before deriving the aim origin.
+	// A controller-local or camera-local offset would change direction with pitch.
+	out->pose.position.y += d->kit_height_m;
+}
+
 
 static void
 get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_pose *pose)
@@ -907,6 +1001,7 @@ get_hand_pose_locked(struct cv10_controller *d, int64_t at_ns, struct cv10_hand_
 		out->pose.orientation.w = 1;
 		return;
 	}
+	if (d->kit_pointer) place_kit_pointer(d, at_ns, out);
 	pose->aim_orientation = out->pose.orientation;
 	pose->aim_angular_velocity = out->angular_velocity;
 	pose->aim_velocity_valid = (out->relation_flags & XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT) != 0;
@@ -981,7 +1076,7 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 		struct cv10_hand_pose pose = {.grip = *out, .aim_orientation = {0, 0, 0, 1}};
 		get_hand_pose_locked(d, at_ns, &pose);
 		*out = pose.grip;
-		if (!model && !alvr_grip && d->kit && name == XRT_INPUT_SIMPLE_GRIP_POSE) {
+		if (!model && !alvr_grip && d->kit && !d->kit_pointer && name == XRT_INPUT_SIMPLE_GRIP_POSE) {
 			// Model space stays at the tracked LED-ring origin; only the grip moves back
 			// into the hand.
 			const struct xrt_pose device = out->pose;
@@ -1001,7 +1096,7 @@ controller_pose(struct xrt_device *xdev, enum xrt_input_name name, int64_t at_ns
 			if (pose.aim_velocity_valid) out->relation_flags |= XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
 		}
 		if (name == XRT_INPUT_SIMPLE_AIM_POSE) {
-			if (d->kit) {
+			if (d->kit && !d->kit_pointer) {
 				// Aim from the hand, not from the LED-ring tip: the launcher draws the
 				// pointing ray from this pose, and a tip origin plus the PC render model's
 				// -39.4 deg openxr_aim pitch made the ray leave ~10 cm in front of and below
@@ -1244,9 +1339,9 @@ cv10_controller_create(struct xrt_device *head, bool phone)
 }
 
 struct xrt_device *
-cv10_kit_controller_create(struct xrt_tracking_origin *origin, bool right)
+cv10_kit_controller_create(struct xrt_device *head, bool right)
 {
-	return controller_create(origin, NULL, right, false, false);
+	return controller_create(head->tracking_origin, head, right, false, false);
 }
 
 
