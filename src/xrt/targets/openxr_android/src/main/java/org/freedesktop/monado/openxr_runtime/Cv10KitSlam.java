@@ -150,10 +150,6 @@ final class Cv10KitSlam implements AutoCloseable {
                 frame.frameMarker == 0, stereo.camera0, stereo.camera1));
     }
 
-    static float floatAt(byte[] pose, int offset) {
-        return java.nio.ByteBuffer.wrap(pose).order(java.nio.ByteOrder.LITTLE_ENDIAN).getFloat(offset);
-    }
-
     Cv10KitReport.HeadPose readPose(byte[] pose) {
         if (nativePose(session, pose) != 0) return null;
         Cv10KitReport.HeadPose head = Cv10KitReport.headPose(pose);

@@ -382,15 +382,8 @@ public final class ParallaxVisualProbe {
                     // native prediction extrapolates from here.
                     slamPoseNs = nowNs - 30_000_000L;
                 }
-                if (frameItem && poses % 60 == 1) {
-                    Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
-                            + " pos=(" + pose.x + "," + pose.y + "," + pose.z + ")"
-                            + " quat=(" + pose.qx + "," + pose.qy + "," + pose.qz + "," + pose.qw + ")"
-                            + " state=" + pose.state0 + "/" + pose.state1
-                            + " t=" + pose.deviceSeconds
-                            + " tail=(" + Cv10KitSlam.floatAt(poseBuffer, 44) + ","
-                            + Cv10KitSlam.floatAt(poseBuffer, 48) + ","
-                            + Cv10KitSlam.floatAt(poseBuffer, 52) + ")");
+                if (frameItem && poses % 600 == 1) {
+                    Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses);
                 }
             }
         } catch (Throwable failure) {

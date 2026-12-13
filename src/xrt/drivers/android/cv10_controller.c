@@ -6,7 +6,6 @@
 #include "cv10_touchpad.h"
 #include "cv10_device.h"
 
-#include <android/log.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -640,17 +639,7 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 static void
 kit_ring_sample(struct cv10_controller *d, int64_t sample_ns, const float *values)
 {
-	static int ring_dbg_acc = 0, ring_dbg_rej = 0;
-	if (!report_is_fresh(sample_ns)) {
-		ring_dbg_rej++;
-		return;
-	}
-	ring_dbg_acc++;
-	if ((ring_dbg_acc + ring_dbg_rej) % 120 == 0) {
-		__android_log_print(ANDROID_LOG_INFO, "Cv10KitDbgN", "ring %s acc=%d rej=%d lastAge=%.1fms",
-		                    d->right ? "R" : "L", ring_dbg_acc, ring_dbg_rej,
-		                    (os_monotonic_get_ns() - sample_ns) * 1e-6);
-	}
+	if (!report_is_fresh(sample_ns)) return;
 	os_thread_helper_lock(&d->worker);
 	if (d->kit_pointer && sample_ns > d->ring_local_ns) {
 		d->ring_local = (struct xrt_vec3){values[17], values[18], values[19]};
@@ -1032,16 +1021,6 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 		p->x -= remaining * x;
 		p->y -= remaining * y;
 		p->z -= remaining * z;
-	}
-	{
-		static int place_dbg = 0;
-		if (++place_dbg % 90 == 0) {
-			__android_log_print(ANDROID_LOG_INFO, "Cv10KitDbgN",
-			                    "place %s ringAge=%.0fms ringY=%.3f finalY=%.3f tracked=%d ptr=%d",
-			                    d->right ? "R" : "L", (double)(now - d->ring_ns) * 1e-6,
-			                    d->ring_position.y, out->pose.position.y,
-			                    (int)d->ring_world_tracked, (int)d->kit_pointer);
-		}
 	}
 	d->grip_display = out->pose.position;
 	d->grip_display_ns = now;
