@@ -103,7 +103,12 @@ final class OpticalHands implements AutoCloseable {
                 // Small LED fit changes are noisy, especially along depth. Let
                 // sustained motion through, but bound the first unconfirmed step.
                 double motion = Math.max(0, Math.min(1, (distance - .0035) / .009));
-                double weight = 1 - Math.exp(-dt / .235) * (1 - motion * motion);
+                // Strong stereo fits (same gate as reacquisition above) carry
+                // low noise; let them through with a short tau so small
+                // translations do not feel thresholded. Weak fits keep the
+                // long tau that suppresses LED fit jitter.
+                double tau = fit.count() >= 7 && fit.rms() <= 1.2 ? .060 : .235;
+                double weight = 1 - Math.exp(-dt / tau) * (1 - motion * motion);
                 double support = .20 * distance * distance;
                 if (distance > .003 && (gap > MAX_AGE ||
                         (old.ring.minus(prior.ring).dot(delta) < support &&
