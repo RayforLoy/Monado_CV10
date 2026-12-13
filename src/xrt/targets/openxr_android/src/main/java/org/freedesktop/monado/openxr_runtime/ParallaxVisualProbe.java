@@ -301,8 +301,12 @@ public final class ParallaxVisualProbe {
         long frames = 0, poses = 0;
         Cv10KitReport.HmdPose prevHmd = null;
         long prevReceiptNs = 0;
-        long lastPublishNs = 0;
         float[] linVel = {0, 0, 0}, angVel = {0, 0, 0};
+        // Fresh session: never reuse a pose (or velocity) from a prior run.
+        slamPose = null;
+        slamPoseNs = 0;
+        slamLinVel = linVel.clone();
+        slamAngVel = angVel.clone();
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
         try {
             slam = new Cv10KitSlam(context, parameters);
@@ -324,13 +328,10 @@ public final class ParallaxVisualProbe {
                     }
                     frames++;
                 }
-                // Read after items (IMU included): the module predicts
-                // between frames from IMU, which keeps display-rate poses
-                // smooth instead of stepping once per stereo frame. Throttle
-                // to 8ms so the read cannot starve stereo pushes behind the
-                // ~900Hz IMU flood.
-                if (item == null || System.nanoTime() - lastPublishNs < 8_000_000L) continue;
-                lastPublishNs = System.nanoTime();
+                // Read only after a stereo push (the known-good cadence).
+                // Reading on the ~900Hz IMU flood starved stereo pushes
+                // and intermittently stalled the feed entirely.
+                if (!frameItem) continue;
                 var pose = slam.readPose(poseBuffer);
                 if (pose == null) {
                     if (frameItem && frames % 300 == 0) {
@@ -389,6 +390,7 @@ public final class ParallaxVisualProbe {
         } catch (Throwable failure) {
             Log.w("Cv10KitSlamProbe", "native SLAM unavailable: " + failure);
         } finally {
+            slamPoseNs = 0;
             if (slam != null) {
                 try { slam.close(); } catch (Throwable ignored) {}
             }
