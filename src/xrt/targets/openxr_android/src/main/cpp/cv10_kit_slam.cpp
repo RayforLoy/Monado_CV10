@@ -215,7 +215,15 @@ struct Session {
 			std::memcpy(value, parameters.data(), size);
 			return size;
 		}
-		// The OEM configuration permits a new session without saved runtime bias.
+		// The OEM Windows configuration also serves a 1024-byte saved runtime bias
+		// block during create. Previous code returned -1 here, and the Android
+		// libarvr_slam.so then failed at "prepare create module failed". Provide a
+		// zero-filled block: all-zero bias means "no saved calibration offset",
+		// the correct default for a fresh session.
+		if (size == 1024 && std::strcmp(key, "HSDK_CONFIG_MANAGER_IMPL_GET_SLAM_BIAS_INFO") == 0) {
+			std::memset(value, 0, size);
+			return static_cast<int64_t>(size);
+		}
 		return -1;
 	}
 

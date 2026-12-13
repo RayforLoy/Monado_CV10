@@ -121,6 +121,18 @@
             android:exported="false"
             android:foregroundServiceType="camera" />
 
+        <receiver
+            android:name=".Cv10KitUsbReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+                <action android:name="org.cv10.monado.out_of_process.launcher_preview.KIT_USB_PERMISSION" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/cv10_kit_device_filter" />
+        </receiver>
+
         <activity
             android:name=".Cv10SpatialLauncherActivity"
             android:configChanges="keyboardHidden|orientation|screenSize|screenLayout"

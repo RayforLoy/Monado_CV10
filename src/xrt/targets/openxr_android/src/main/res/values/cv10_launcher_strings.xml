@@ -15,6 +15,11 @@
     <string name="cv10_role_preview_phone">phone only, right hand</string>
     <string name="cv10_role_preview_phone_left">phone only, left hand</string>
     <string name="cv10_role_preview_swap">phone right, CF20 left</string>
+    <string name="cv10_hand_auto">Automatic</string>
+    <string name="cv10_hand_off">Off</string>
+    <string name="cv10_hand_phone">Phone</string>
+    <string name="cv10_hand_cf20">CF20</string>
+    <string name="cv10_hand_kit">Huawei 6DoF kit</string>
     <string name="cv10_phone_start">Phone control for OpenXR apps</string>
     <string name="cv10_phone_active">OpenXR phone controller is on</string>
     <string name="cv10_phone_stop">Stop phone controller</string>

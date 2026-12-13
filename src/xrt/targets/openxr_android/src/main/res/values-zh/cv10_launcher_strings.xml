@@ -15,6 +15,11 @@
     <string name="cv10_role_preview_phone">仅手机，右手</string>
     <string name="cv10_role_preview_phone_left">仅手机，左手</string>
     <string name="cv10_role_preview_swap">手机右手，CF20 左手</string>
+    <string name="cv10_hand_auto">自动</string>
+    <string name="cv10_hand_off">关闭</string>
+    <string name="cv10_hand_phone">手机</string>
+    <string name="cv10_hand_cf20">CF20</string>
+    <string name="cv10_hand_kit">Huawei 6DoF 套件</string>
     <string name="cv10_phone_start">手机操控 OpenXR 应用</string>
     <string name="cv10_phone_active">已开启 OpenXR 手机手柄</string>
     <string name="cv10_phone_stop">停止手机手柄</string>

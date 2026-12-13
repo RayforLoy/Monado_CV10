@@ -30,11 +30,12 @@ final class Cv10KitHands implements AutoCloseable {
         {"libhiai.so", "5596e3b365a92bc0d837b33cb95a18a9487106b5056c784f77209e6917ab6d25"},
         {"libhcl.so", "0a1c66da42f48bbede3a5f63f4db5c89687dec9916199e088ef405fd77d1a5dc"},
         {"libhiai_hcl_model_runtime.so", "3adb6242e85ab575fe3bf91e0284b1f705af099e6963d8e64a2a015667cb8103"},
-        {"libVR6Dof.so", "92020423ca33b2bf7aa147db64dfc0449aaac926d8273c6f7d595440fea49aee"},
+        {"libVR6Dof.so", "73432d2ff6fc63908f133ced66ace940214cc09f828a50f9783bb5bffcac90ef"},
         {MODEL, "46977ccfdc5ad935e30d42962b79cbd252b76bd3856dfd9c6151ff062f7f7aeb"},
     };
 
     private long session;
+    private static long lastStereoRejectLogNs;
 
     private static File directory(Context context) { return new File(context.getFilesDir(), "cv10-6dof-hand-sdk"); }
 
@@ -88,17 +89,21 @@ final class Cv10KitHands implements AutoCloseable {
 
     private static synchronized void install(InputStream input, File folder, String name, String expected) throws IOException {
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Could not create the SDK directory.");
+        // Only shared libraries must be read-only for dlopen from app storage. The HiAI
+        // runtime opens the model file writable, so keeping it read-only makes it unloadable.
+        boolean readOnly = name.endsWith(".so");
         File staged = File.createTempFile("cv10-import-", ".tmp", folder);
         try {
             MessageDigest sha = Cv10KitSlam.sha256();
             try (FileOutputStream output = new FileOutputStream(staged)) {
-                if (!staged.setReadOnly()) throw new IOException("Could not mark " + name + " read-only.");
+                if (readOnly && !staged.setReadOnly()) throw new IOException("Could not mark " + name + " read-only.");
                 Cv10KitSlam.updateDigest(input, output, sha);
                 output.getFD().sync();
             }
             if (!expected.equalsIgnoreCase(Cv10KitSlam.hex(sha.digest()))) {
                 throw new IOException("Unsupported Huawei data for " + name + ".");
             }
+            if (!readOnly && !staged.setWritable(true, false)) throw new IOException("Could not make " + name + " writable.");
             if (!staged.renameTo(new File(folder, name))) throw new IOException("Could not store " + name + ".");
         } finally {
             staged.delete();
@@ -122,6 +127,9 @@ final class Cv10KitHands implements AutoCloseable {
             try (InputStream input = Cv10KitAssets.open(context, name)) {
                 install(input, folder, name, expected);
             }
+        } else if (!name.endsWith(".so") && !stored.canWrite()) {
+            // Earlier builds stored every SDK file read-only; the model must be writable.
+            if (!stored.setWritable(true, false)) throw new IOException("Could not make " + name + " writable.");
         }
         verify(stored, expected);
         return stored;
@@ -152,12 +160,49 @@ final class Cv10KitHands implements AutoCloseable {
     }
 
     boolean push(Cv10KitReport.StereoFrame image) throws IOException {
+        return push(image, null);
+    }
+
+    /**
+     * Queues one stereo frame. With {@code headPose == null} the native layer asks the head
+     * SLAM session for the pose at the frame time and returns false when SLAM has no valid
+     * pose. An explicit 0x38-byte pose (see {@link #headPose}) feeds the tracker without SLAM,
+     * e.g. on devices where the stock SLAM module cannot create a session.
+     */
+    boolean push(Cv10KitReport.StereoFrame image, byte[] headPose) throws IOException {
         Cv10KitReport.Frame frame = image.frame;
         int result = nativeStereo(session, frame.deviceNs, (int) frame.frameNumber, frame.exposureUs,
-                frame.frameMarker == 0, image.camera0, image.camera1, null);
+                frame.frameMarker == 0, image.camera0, image.camera1, headPose);
         if (result == 1) return false;
+        if (result == -1) {
+            // The stock tracker rejects frames on hosts without Huawei's NPU (e.g. Snapdragon
+            // oneplus devices): nativeStereo() returns -1 for every frame. Throwing here used to
+            // kill the whole locator worker, so the controllers froze grey in SteamVR. The
+            // pure-Java blob detector + software PnP and the synthetic-grip fallback do not
+            // need this SDK, so just skip the frame and keep the worker (and its HID input,
+            // head pose and pose fallbacks) alive. Rate-limit the log to avoid flooding.
+            long now = System.nanoTime();
+            if (now - lastStereoRejectLogNs > 5_000_000_000L) {
+                lastStereoRejectLogNs = now;
+                android.util.Log.w("CV10_HAND_POSE", "stock hand SDK rejected frame (-1); using software fallbacks");
+            }
+            return false;
+        }
         check("Hand stereo", result);
         return true;
+    }
+
+    /** Builds the 0x38-byte head pose record the tracker expects next to a stereo frame. */
+    static byte[] headPose(long deviceNs, float x, float y, float z, float w) {
+        ByteBuffer head = ByteBuffer.allocate(Cv10KitReport.HeadPose.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        // libVR6Dof's ImgPreProc::CheckSlampos rejects a pose whose three position
+        // components are exactly zero (a quirk of the 2021 SDK). A tiny epsilon is
+        // equivalent to the origin for tracking but satisfies that check.
+        float epsilon = 1e-6f;
+        head.putDouble(deviceNs / 1e9).putInt(1).putInt(1)
+                .putFloat(epsilon).putFloat(epsilon).putFloat(epsilon)
+                .putFloat(w).putFloat(x).putFloat(y).putFloat(z).put(0x30, (byte) 1);
+        return head.array();
     }
 
     int poses(long deviceNs, byte[] out) { return nativePoses(session, deviceNs, out); }

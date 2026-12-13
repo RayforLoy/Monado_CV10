@@ -13,7 +13,11 @@ final class Cv10KitCalibration {
     private static final int CHUNK = 0x29;
     private static final int ANDROID = 0x02;
     private static final int WINDOWS = 0x05;
-    private static final int REPLY_TIMEOUT_MS = 600;
+    // Raised from 600ms: after the cable firmware upgrade the kit's HID calibration
+    // replies can take longer, and a too-short window produced intermittent
+    // "calibration chunk N timed out" failures even though all three components
+    // (locator/left/right) are readable when given enough time.
+    private static final int REPLY_TIMEOUT_MS = 3000;
     private static final int MAX_CHUNKS = 64;
     private static final int MAX_CALIBRATION_BYTES = 2048;
     private static final int LOCATOR_IMU = 0x2a0;
@@ -237,7 +241,21 @@ final class Cv10KitCalibration {
         return new Calibration(deviceHash, data.toByteArray(), dialect);
     }
 
+    // A dropped HID report must not fail the whole calibration: re-send the same
+    // request a few times. The kit re-enumerates and can lose individual reports,
+    // so a single "chunk N timed out" previously aborted all three components.
+    private static final int EXCHANGE_ATTEMPTS = 4;
+
     private static byte[] exchange(Link link, Component component, int dialect, int command, int sequence)
+            throws IOException, InterruptedException {
+        for (int attempt = 0; attempt < EXCHANGE_ATTEMPTS; attempt++) {
+            byte[] reply = exchangeOnce(link, component, dialect, command, sequence);
+            if (reply != null) return reply;
+        }
+        return null;
+    }
+
+    private static byte[] exchangeOnce(Link link, Component component, int dialect, int command, int sequence)
             throws IOException, InterruptedException {
         checkInterrupted();
         byte[] request = new byte[64];

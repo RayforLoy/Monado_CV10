@@ -257,7 +257,13 @@ append_resolved_input(struct oxr_logger *log,
 
 	enum xrt_input_name target_name = source_input;
 	enum xrt_input_name target_dpad_activate = source_dpad_activate;
-	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER) {
+	// Kit controllers keep the Simple device name but expose the full Touch
+	// input set with aim/grip routed to the native SIMPLE poses. Without this
+	// mapping an Oculus Touch suggested binding resolves to TOUCH_GRIP_POSE,
+	// which the kit device does not expose -> "Pose action bound to nothing".
+	const bool cv10_kit = dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
+	    strstr(dev->str, "Huawei CV10 6DoF") != NULL;
+	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER || cv10_kit) {
 		if (source_input == XRT_INPUT_TOUCH_AIM_POSE) target_name = XRT_INPUT_SIMPLE_AIM_POSE;
 		if (source_input == XRT_INPUT_TOUCH_GRIP_POSE) target_name = XRT_INPUT_SIMPLE_GRIP_POSE;
 	}

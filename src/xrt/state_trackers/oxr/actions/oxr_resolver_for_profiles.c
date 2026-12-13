@@ -182,7 +182,14 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 	U_ZERO(info);
 
 	const bool cv10_phone = dev->name == XRT_DEVICE_CV10_PHONE;
-	const bool cv10 = cv10_phone || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER;
+	// The 6DoF kit hands are created as XRT_DEVICE_SIMPLE_CONTROLLER (see
+	// cv10_kit_controller_create): they expose the native Simple grip/aim poses and the
+	// Simple controller button set, but no Huawei-specific profile. Without including them
+	// here the resolver skips both native-profile attempts below, every suggested binding
+	// ends in "No rebinding or fallback", xrSyncActions leaves the grip/aim actions
+	// inactive, ALVR never locates the spaces and SteamVR draws grey controllers.
+	const bool cv10 = cv10_phone || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER ||
+	                  dev->name == XRT_DEVICE_SIMPLE_CONTROLLER;
 
 	// We are overriding the device name with a different one.
 	if (override_device_name != XRT_DEVICE_INVALID && override_device_name != dev->name) {
@@ -201,17 +208,6 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 		oxr_slog(slog, "\n\t\t\t\tOverride failed");
 	}
 
-	// CV10 devices expose the full Touch input set (see the touch_inputs
-	// table in cv10_controller.c, with aim/grip routed to the native poses),
-	// so present them as Oculus Touch controllers: handed tracked-pointer
-	// sources in WebXR instead of one generic simple controller per hand.
-	// Fall through to the native Huawei/Daydream/Simple profiles when the
-	// app did not suggest Touch bindings.
-	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
-	                                        subaction_path, info)) {
-		return;
-	}
-
 	if (try_resolve_native_profile(slog, registry, suggested_profiles, dev->name, subaction_path, info)) {
 		return;
 	}
@@ -228,6 +224,11 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 	if (cv10 &&
 	    try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_SIMPLE_CONTROLLER, subaction_path,
 	                               info)) {
+		return;
+	}
+
+	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
+	                                        subaction_path, info)) {
 		return;
 	}
 

@@ -8,6 +8,8 @@ import android.content.SharedPreferences;
 public final class Cv10ControllerRoles {
     public static final int AUTO = 0, PHONE_ONLY = 1, SWAPPED = 2, PHONE_ONLY_LEFT = 3;
     public static final int HAND_AUTO = 0, HAND_RIGHT = 1, HAND_LEFT = 2;
+    /** Per-hand device assignments; {@code -1} stored means automatic (legacy arrangement). */
+    public static final int DEVICE_AUTO = -1, DEVICE_NONE = 0, DEVICE_PHONE = 1, DEVICE_CF20 = 2, DEVICE_KIT = 3;
     /** Same window the native driver uses to consider a CF20 report fresh. */
     private static final long CF20_TIMEOUT_NS = 250_000_000L;
     private static volatile long cf20ReportNs;
@@ -64,6 +66,51 @@ public final class Cv10ControllerRoles {
         // puts the physical controller in the opposite hand.
         int mode = right ? SWAPPED : AUTO;
         prefs(context).edit().putBoolean("phone", enabled).putInt("phone_hand", hand).putInt("mode", mode).apply();
+    }
+
+    public static boolean handDevicesPinned(Context context) {
+        SharedPreferences prefs = prefs(context);
+        return prefs.contains("left_device") || prefs.contains("right_device");
+    }
+
+    public static int storedLeftDevice(Context context) {
+        return prefs(context).getInt("left_device", DEVICE_AUTO);
+    }
+
+    public static int storedRightDevice(Context context) {
+        return prefs(context).getInt("right_device", DEVICE_AUTO);
+    }
+
+    private static int legacyHandDevice(Context context, boolean right) {
+        int roleMode = mode(context);
+        boolean phoneHand = right == phoneIsRight(context);
+        if (roleMode == PHONE_ONLY || roleMode == PHONE_ONLY_LEFT) {
+            return phoneHand ? DEVICE_PHONE : DEVICE_NONE;
+        }
+        return phoneHand ? DEVICE_PHONE : DEVICE_CF20;
+    }
+
+    public static int leftDevice(Context context) {
+        int stored = storedLeftDevice(context);
+        return stored == DEVICE_AUTO ? legacyHandDevice(context, false) : stored;
+    }
+
+    public static int rightDevice(Context context) {
+        int stored = storedRightDevice(context);
+        return stored == DEVICE_AUTO ? legacyHandDevice(context, true) : stored;
+    }
+
+    public static void saveHandDevices(Context context, boolean phoneEnabled, int left, int right) {
+        SharedPreferences.Editor editor = prefs(context).edit();
+        editor.putBoolean("phone", phoneEnabled);
+        if (left == DEVICE_AUTO) editor.remove("left_device");
+        else editor.putInt("left_device", left);
+        if (right == DEVICE_AUTO) editor.remove("right_device");
+        else editor.putInt("right_device", right);
+        // Keep the phone service's own hand flag in sync with a pinned phone assignment.
+        if (left == DEVICE_PHONE && right != DEVICE_PHONE) editor.putInt("phone_hand", HAND_LEFT);
+        else if (right == DEVICE_PHONE) editor.putInt("phone_hand", HAND_RIGHT);
+        editor.apply();
     }
 
     /** Realtime left/right swap: dual arrangements trade hands, phone-only modes flip too. */

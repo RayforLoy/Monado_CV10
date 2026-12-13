@@ -104,7 +104,7 @@ public final class Cv10KitActivity extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
         content.setPadding(pad, pad, pad, pad);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -132,7 +132,8 @@ public final class Cv10KitActivity extends Activity {
             addButton(content, "Start OpenXR 6DoF kit · 启用 OpenXR 双手与头显定位",
                     () -> requestHid(HidAction.OPENXR_KIT));
             addButton(content, "Stop OpenXR head tracking · 停止 OpenXR 头显定位",
-                    () -> stopService(new Intent(this, Cv10KitTrackingService.class)));
+                    () -> startService(new Intent(this, Cv10KitTrackingService.class)
+                            .setAction(Cv10KitTrackingService.STOP)));
             trackingStatus = addOutput(content);
         }
         if (Cv10KitSlam.available(this)) slamStatus.setText("Huawei SLAM module available · 原厂 SLAM 模块已就绪");
@@ -495,6 +496,9 @@ public final class Cv10KitActivity extends Activity {
                 public void onImage(Image image) { readCameraFrame(image); }
 
                 @Override
+                public void onStereo(Cv10KitReport.StereoFrame frame) { readStereoFrame(frame); }
+
+                @Override
                 public void onFailure(String message) { failCamera(message); }
             });
             cameraFrames = 0;
@@ -535,6 +539,26 @@ public final class Cv10KitActivity extends Activity {
                         "OV580 frame %d · device %d ns · exposure %d µs · marker %02X",
                         decoded.frameNumber, decoded.deviceNs, decoded.exposureUs, decoded.frameMarker));
             }
+        }
+    }
+
+    private void readStereoFrame(Cv10KitReport.StereoFrame stereo) {
+        cameraFrames++;
+        if (headSample != null) {
+            headSample.frame.set(stereo);
+        } else if (firstStereo == null) {
+            firstImageTimestampNs = stereo.frame.deviceNs;
+            firstCallbackNs = SystemClock.elapsedRealtimeNanos();
+            firstStereo = stereo;
+        }
+        metadataFrames++;
+        if (metadataFrames == 1 || metadataFrames % 15 == 0) {
+            // Raw UVC delivery runs on the camera worker thread; view updates must go to main.
+            Cv10KitReport.Frame decoded = stereo.frame;
+            String message = String.format(Locale.ROOT,
+                    "OV580 frame %d · device %d ns · exposure %d µs · marker %02X",
+                    decoded.frameNumber, decoded.deviceNs, decoded.exposureUs, decoded.frameMarker);
+            main.post(() -> { if (!isDestroyed()) cameraStatus.setText(message); });
         }
     }
 
@@ -586,8 +610,12 @@ public final class Cv10KitActivity extends Activity {
 
     private void failCamera(String message) {
         if (headSample != null) headSample.cameraFailure = message;
-        closeCamera();
-        cameraStatus.setText(message);
+        // Camera callbacks can arrive on the raw UVC worker thread.
+        main.post(() -> {
+            if (isDestroyed()) return;
+            closeCamera();
+            cameraStatus.setText(message);
+        });
     }
 
     private void closeCamera() {

@@ -27,6 +27,7 @@ import org.freedesktop.monado.auxiliary.Cv10DisplayPortDiagnostics
 import org.freedesktop.monado.auxiliary.Cv10RefreshLease
 import org.freedesktop.monado.auxiliary.Cv10VrRecording
 import org.freedesktop.monado.auxiliary.Cv10AudioRouting
+import org.freedesktop.monado.auxiliary.Cv10ControllerRoles
 import java.text.NumberFormat
 import java.util.concurrent.Executors
 import javax.inject.Inject
@@ -152,6 +153,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED); addAction(packageName + ".CV10_USB")
         }
         androidx.core.content.ContextCompat.registerReceiver(this, changes, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        Cv10KitTrackingService.autoStart(this)
         Cv10RefreshLease.recoverFromHome(this)
         Cv10AudioRouting.get(this).recoverAfterExit()
         refreshUi.resume()
@@ -359,9 +361,27 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
             promptedGlass = glass.deviceId
             Cv10UsbAccess.request(this,usb,glass)
         }
+        val kitDevice = usb.deviceList.values.firstOrNull {
+            it.vendorId == Cv10KitReport.VENDOR_ID && it.productId == Cv10KitReport.PRODUCT_ID
+        }
+        val kitStatus = when {
+            kitDevice == null -> getString(S.desk_absent)
+            !usb.hasPermission(kitDevice) -> getString(S.desk_denied)
+            Cv10KitTrackingService.busy() -> "Tracking"
+            else -> "Ready"
+        }
+        val storedLeft = Cv10ControllerRoles.storedLeftDevice(this)
+        val storedRight = Cv10ControllerRoles.storedRightDevice(this)
+        fun handName(value: Int) = getString(when (value) {
+            Cv10ControllerRoles.DEVICE_AUTO -> S.cv10_hand_auto
+            Cv10ControllerRoles.DEVICE_NONE -> S.cv10_hand_off
+            Cv10ControllerRoles.DEVICE_PHONE -> S.cv10_hand_phone
+            Cv10ControllerRoles.DEVICE_CF20 -> S.cv10_hand_cf20
+            else -> S.cv10_hand_kit
+        })
         val state = listOf(overlayAllowed,volumeKeys,refresh,authorizingServices,recordLabel,
             headsetAudio,audioAccess,audioRestore,
-            checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,output).joinToString("|")
+            checked,brokerSlow,active,installed(BROKER),glass?.deviceId,allowed,panel?.displayId,output,kitStatus,storedLeft,storedRight).joinToString("|")
         if (state == displayedStatus && page.childCount > 0) return
         displayedStatus = state
         page.removeAllViews(); heading(S.desk_device)
@@ -404,6 +424,16 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         readings.addView(TextView(this).apply { setText(S.desk_connection); textSize=20f; setTypeface(typeface,1) })
         line("USB · "+getString(if (allowed) S.desk_granted else if (glass != null) S.desk_denied else S.desk_absent),readings)
         line(getString(S.desk_runtime)+" · "+(if (!checked) getString(S.desk_check) else if (active==packageName) getString(R.string.app_name) else active ?: getString(S.desk_none)),readings)
+        line("6DoF Kit · "+kitStatus,readings)
+        button(getString(S.desk_kit),readings) { open(Cv10KitActivity::class.java) }
+        button(getString(S.cv10_controller_title),readings) { action(R.id.cv10_controller) }
+        line(getString(S.cv10_phone_left)+": "+handName(storedLeft)+" · "+getString(S.cv10_phone_right)+": "+handName(storedRight),readings)
+        button(getString(S.cv10_phone_start),readings) {
+            showPhoneRoles()
+            // The dialog saves asynchronously; device() early-returns while
+            // state is unchanged, so reposting notifyDevice is harmless.
+            listOf(1000L,3000L,8000L).forEach { delay -> ui.postDelayed({ if (isResumed) notifyDevice() }, delay) }
+        }
         heading(S.desk_system_services)
         if (Cv10RefreshLease.supportedPhone(this)) {
             button(getString(if (authorizingServices) S.desk_setup_busy else S.desk_setup_all), primary = true) {
@@ -596,6 +626,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
                 row(S.cv10_aim_pitch_title) { showCv10AimSettings(this) }
                 row(org.freedesktop.monado.ipc.R.string.cv10_pad_layout_title) { action(R.id.cv10_phone_pad_layout) }
                 row(S.cv10_controller_title) { action(R.id.cv10_controller) }
+                row(S.desk_kit) { open(Cv10KitActivity::class.java) }
                 row(S.cv10_map_title) { action(R.id.cv10_cf20_mapping) }
                 row(S.cv10_pose_settings) { child(S.cv10_pose_settings) }
                 row(S.desk_model) { modelPicker.launch(arrayOf("*/*")) }
