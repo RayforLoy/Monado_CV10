@@ -6,6 +6,7 @@
 #include "cv10_touchpad.h"
 #include "cv10_device.h"
 
+#include <android/log.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -636,7 +637,17 @@ update_report(struct cv10_controller *d, int64_t timestamp, int64_t pose_ns, con
 static void
 kit_ring_sample(struct cv10_controller *d, int64_t sample_ns, const float *values)
 {
-	if (!report_is_fresh(sample_ns)) return;
+	static int ring_dbg_acc = 0, ring_dbg_rej = 0;
+	if (!report_is_fresh(sample_ns)) {
+		ring_dbg_rej++;
+		return;
+	}
+	ring_dbg_acc++;
+	if ((ring_dbg_acc + ring_dbg_rej) % 120 == 0) {
+		__android_log_print(ANDROID_LOG_INFO, "Cv10KitDbgN", "ring %s acc=%d rej=%d lastAge=%.1fms",
+		                    d->right ? "R" : "L", ring_dbg_acc, ring_dbg_rej,
+		                    (os_monotonic_get_ns() - sample_ns) * 1e-6);
+	}
 	os_thread_helper_lock(&d->worker);
 	if (d->kit_pointer && sample_ns > d->ring_local_ns) {
 		d->ring_local = (struct xrt_vec3){values[17], values[18], values[19]};
@@ -911,6 +922,7 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 	out->pose.position = head.pose.position;
 	math_vec3_accum(&wrist, &out->pose.position);
 	math_vec3_accum(&arm, &out->pose.position);
+	const struct xrt_vec3 wrist_pos = out->pose.position;
 	out->relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
 	                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
 	                      (head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
@@ -936,14 +948,30 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 		d->ring_return_from = d->grip_display;
 	}
 	if (d->ring_ns && age >= 0 && age < 360 * U_TIME_1MS_IN_NS) {
-		const float t = fminf(1.0f, (360.0f - age * 1e-6f) / 180.0f);
-		const float blend = t * t * (3.0f - 2.0f * t);
+		// Snap to the ring target inside the window; the grip-display smoothing
+		// and ring-return ease below handle transitions. Age-scaled partial
+		// blending oscillated with the irregular optical cadence (flicker).
+		const float blend = 1.0f;
 		struct xrt_vec3 *pos = &out->pose.position;
 		pos->x += blend * (d->ring_position.x - pos->x);
 		pos->y += blend * (d->ring_position.y - pos->y);
 		pos->z += blend * (d->ring_position.z - pos->z);
 		if (age <= 130 * U_TIME_1MS_IN_NS && d->ring_world_tracked && kit_reference_tracked(d, &head))
 			out->relation_flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+	} else if (d->ring_ns && d->grip_display_ns && age >= 360 * U_TIME_1MS_IN_NS) {
+		// Optical gap: hold the last fused grip instead of swinging to the wrist
+		// estimate (the two targets disagree by tens of cm, which read as
+		// flicker). Fade to the wrist estimate only after a long loss.
+		struct xrt_vec3 *pos = &out->pose.position;
+		if (age < 2000 * U_TIME_1MS_IN_NS) {
+			*pos = d->grip_display;
+		} else {
+			float t = fminf(1.0f, ((float)age * 1e-6f - 2000.0f) / 600.0f);
+			float blend = t * t * (3.0f - 2.0f * t);
+			pos->x = d->grip_display.x + blend * (wrist_pos.x - d->grip_display.x);
+			pos->y = d->grip_display.y + blend * (wrist_pos.y - d->grip_display.y);
+			pos->z = d->grip_display.z + blend * (wrist_pos.z - d->grip_display.z);
+		}
 	}
 	// A grip that had faded to the estimated wrist must also ease back on reacquisition.
 	// Use wall time, not poll count: aim and grip may be queried in either order.
@@ -970,6 +998,16 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 		p->x -= remaining * x;
 		p->y -= remaining * y;
 		p->z -= remaining * z;
+	}
+	{
+		static int place_dbg = 0;
+		if (++place_dbg % 90 == 0) {
+			__android_log_print(ANDROID_LOG_INFO, "Cv10KitDbgN",
+			                    "place %s ringAge=%.0fms ringY=%.3f finalY=%.3f tracked=%d ptr=%d",
+			                    d->right ? "R" : "L", (double)(now - d->ring_ns) * 1e-6,
+			                    d->ring_position.y, out->pose.position.y,
+			                    (int)d->ring_world_tracked, (int)d->kit_pointer);
+		}
 	}
 	d->grip_display = out->pose.position;
 	d->grip_display_ns = now;
