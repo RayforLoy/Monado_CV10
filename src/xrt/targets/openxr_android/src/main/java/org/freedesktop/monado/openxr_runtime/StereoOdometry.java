@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from the Parallax project (StereoOdometry.java), GPL-3.0-or-later.
 package org.freedesktop.monado.openxr_runtime;
 
 import org.opencv.calib3d.Calib3d;
@@ -70,18 +68,6 @@ final class StereoOdometry implements AutoCloseable {
 
     int landmarkCount() { return landmarks.length; }
     int keyframe() { return keyframe; }
-
-    /** Drop the reference map so the next considerKeyframe builds a fresh one.
-     * Without this, re-keyframing required beating the stale landmark count,
-     * which kept the dead map alive forever after the viewpoint changed. */
-    void resetMap() {
-        if (referenceDescriptors != null) {
-            referenceDescriptors.release();
-            referenceDescriptors = null;
-        }
-        landmarks = new Point3[0];
-        keyframe = -1;
-    }
 
     void considerKeyframe(int index, byte[] leftPixels, byte[] rightPixels) {
         try (Features a = features(leftPixels, left); Features b = features(rightPixels, right);
@@ -241,12 +227,12 @@ final class StereoOdometry implements AutoCloseable {
     }
 
     private static void verifyCamera(ByteBuffer data, int offset) throws IOException {
-        // Parallax units report model 2; this kit reports model 1 for both fields.
-        // The equidistant distortion coefficients used below are identical either way
-        // (validated against stereo LED epipolar geometry on this hardware).
         int undistortion = data.getInt(offset + 0x60);
         int distortion = data.getInt(offset + 0x64);
-        if ((undistortion != 1 && undistortion != 2) || (distortion != 1 && distortion != 2)) {
+        boolean model2 = undistortion == 2 && distortion == 2;
+        // Par-CG012 units on X4000 report mode 1 with the same coefficient layout.
+        boolean model1 = undistortion == 1 && distortion == 1;
+        if (!model2 && !model1) {
             throw new IOException("双目算法目前需要 CV10 的相机模型 2。");
         }
     }

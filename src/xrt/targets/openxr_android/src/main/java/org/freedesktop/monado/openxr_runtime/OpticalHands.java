@@ -13,21 +13,52 @@ final class OpticalHands implements AutoCloseable {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
     private final Track left = new Track(), right = new Track();
-    private final StereoHands tracker;
+    private final StereoHands tracker, resting;
+    private final byte[] planeA=new byte[640*480], planeB=new byte[640*480];
     private final Vec midpoint;
     private volatile int frames, both, leftHits, rightHits;
     private volatile long durationUs;
     private volatile String error;
     record Pair(long ns, Vec left, Vec right) {}
-    private volatile Pair observed;
+    private volatile PlaneFrames plane;
+    private volatile PlaneCalibration.Alignment alignment;
+    ParallaxRuntimePose runtime;
+    void setAlignment(PlaneCalibration.Alignment value) { alignment=value; }
 
-    Pair observation(long now) {
-        Pair p=observed;
-        return p!=null && now>=p.ns && now-p.ns<=MAX_AGE ? p : null;
+    // A static pair may be illuminated on alternate exposures. Consume each strict
+    // optical observation at most once, never use a prediction or a stale reading.
+    static final class PlaneFrames {
+        private long leftNs, rightNs;
+        private Vec l, r;
+        volatile int leftCount, rightCount;
+        volatile Pair latest;
+
+        void accept(long ns, Vec a, Vec b) {
+            if (a!=null) { leftNs=ns; l=a; leftCount++; }
+            if (b!=null) { rightNs=ns; r=b; rightCount++; }
+            if (l!=null && r!=null && Math.abs(leftNs-rightNs)<=100_000_000L) {
+                latest=new Pair(ns,l,r);
+                l=r=null;
+            }
+        }
+
+        Pair read(long now) {
+            Pair p=latest;
+            return p!=null && now>=p.ns && now-p.ns<=MAX_AGE ? p : null;
+        }
+    }
+
+    void setPlane(PlaneFrames frames) { plane=frames; }
+
+    private static Vec ring(StereoHands.Fit fit, Vec midpoint) {
+        if (fit==null) return null;
+        Vec p=fit.center().minus(midpoint);
+        return new Vec(p.y(), -p.x(), p.z() - .055);
     }
 
     OpticalHands(byte[] calibration, byte[] template) throws IOException {
         tracker = new StereoHands(calibration, template);
+        resting = new StereoHands(calibration, template, true);
         var cameras = Cv10KitCalibration.locatorCameras(calibration);
         double[] a = cameras[0].tbc, b = cameras[1].tbc;
         midpoint = new Vec((a[4]+b[4])/2, (a[5]+b[5])/2, (a[6]+b[6])/2);
@@ -35,12 +66,14 @@ final class OpticalHands implements AutoCloseable {
 
     static final class Track {
         Position previous;
+        private Vec lastStep;
         volatile Position latest;
         void update(StereoHands.Fit fit, long ns, Vec midpoint) {
+            update(fit,ns,midpoint,0);
+        }
+        void update(StereoHands.Fit fit, long ns, Vec midpoint, double turnRate) {
             if (fit == null) return;
-            Vec p = fit.center().minus(midpoint);
-            // Worn Y700 capture: +Y right, -X up, -Z forward. Nominal eye-to-camera offset.
-            Vec ring = new Vec(p.y(), -p.x(), p.z() - 0.055);
+            Vec ring = ring(fit,midpoint);
             if (!(ring.z() < -0.16 && ring.length() < 1.1)) return;
             Position old = previous;
             if (old != null && ns <= old.ns) return;
@@ -50,6 +83,7 @@ final class OpticalHands implements AutoCloseable {
             previous = new Position(ns, ring, a, b);
             long gap = old == null ? Long.MAX_VALUE : ns - old.ns;
             if (gap > MAX_AGE) {
+                lastStep = null;
                 // Strong stereo matches can stand alone. A nearby reappearance may
                 // also use the last published point to confirm identity, never its timestamp.
                 Position last = latest;
@@ -57,18 +91,31 @@ final class OpticalHands implements AutoCloseable {
                 boolean nearby = last != null && ns - last.ns <= 220_000_000L &&
                         ring.minus(last.ring).length() < .04 && fit.count() >= 5 && fit.rms() <= 1.5;
                 if (!strong && !nearby) return;
-            } else {
-                double dt = gap * 1e-9;
-                Position prior = latest;
-                if (prior != null && prior.ns == old.ns) {
-                    // Smooth stationary noise in seconds, not frames. Follow deliberate
-                    // motion immediately once the accumulated displacement exceeds 12 mm.
-                    Vec delta = ring.minus(prior.ring);
-                    double motion = Math.max(0, Math.min(1, (delta.length() - .003) / .009));
-                    double weight = 1 - Math.exp(-dt / .085) * (1 - motion * motion);
-                    ring = prior.ring.plus(delta.scale(weight));
-                }
             }
+            Position prior = latest;
+            if (prior != null && ns - prior.ns <= 220_000_000L) {
+                Vec delta = ring.minus(prior.ring);
+                double distance = delta.length();
+                double dt = Math.min(ns - prior.ns, 50_000_000L) * 1e-9;
+                // Small LED fit changes are noisy, especially along depth. Let
+                // sustained motion through, but bound the first unconfirmed step.
+                double motion = Math.max(0, Math.min(1, (distance - .0035) / .009));
+                double weight = 1 - Math.exp(-dt / .235) * (1 - motion * motion);
+                double support = .20 * distance * distance;
+                if (distance > .003 && (gap > MAX_AGE ||
+                        (old.ring.minus(prior.ring).dot(delta) < support &&
+                                (lastStep == null || lastStep.dot(delta) < support)))) {
+                    weight = Math.min(weight, .12 * dt / distance);
+                }
+                // A stationary grip moves in camera coordinates during a head turn.
+                // Prefer the world-space filter when that motion explains the step.
+                if (gap<=MAX_AGE && distance < .004 + turnRate*dt*ring.length()*1.5) {
+                    double turn = Math.max(0,Math.min(1,(turnRate-.08)/.35));
+                    weight += turn*(1-weight);
+                }
+                ring = prior.ring.plus(delta.scale(weight));
+            }
+            lastStep = gap > MAX_AGE ? null : previous.ring.minus(old.ring);
             latest = new Position(ns, ring, a, b);
         }
 
@@ -89,14 +136,19 @@ final class OpticalHands implements AutoCloseable {
             long start = System.nanoTime();
             if (start - ns > MAX_AGE) return;
             try {
+                PlaneFrames sampling=plane;
+                if (sampling!=null) {
+                    System.arraycopy(frame.camera0,0,planeA,0,planeA.length);
+                    System.arraycopy(frame.camera1,0,planeB,0,planeB.length);
+                }
                 var pair = tracker.detect(frame.camera0, frame.camera1, frame.frame.deviceNs);
-                left.update(pair.left(), ns, midpoint);
-                right.update(pair.right(), ns, midpoint);
-                Position a=left.latest, b=right.latest;
-                if (a!=null && b!=null && a.ns==ns && b.ns==ns &&
-                        pair.left().count()>=5 && pair.right().count()>=5)
-                    observed = new Pair(ns,a.ring,b.ring);
-                else observed = null;
+                double turnRate = runtime==null ? 0 : runtime.turnRate();
+                left.update(pair.left(), ns, midpoint, turnRate);
+                right.update(pair.right(), ns, midpoint, turnRate);
+                if (sampling!=null) {
+                    var flat=resting.detect(planeA,planeB,frame.frame.deviceNs);
+                    sampling.accept(ns,ring(flat.left(),midpoint),ring(flat.right(),midpoint));
+                }
                 if (pair.left() != null) leftHits++;
                 if (pair.right() != null) rightHits++;
                 if (pair.left() != null && pair.right() != null) both++;
@@ -111,9 +163,17 @@ final class OpticalHands implements AutoCloseable {
     long read(boolean isRight, long now, float[] out) {
         Position p = (isRight ? right : left).read(now);
         if (p == null) return 0;
-        out[17] = (float)p.ring.x();
-        out[18] = (float)p.ring.y();
-        out[19] = (float)p.ring.z();
+        var a=alignment;
+        Vec grip=a==null ? p.ring : a.grip(p.ring,isRight);
+        if (runtime!=null && !runtime.cinema()) {
+            var basis = runtime.defaultHandBasis();
+            if (a==null && basis!=null) grip=grip.rotate(basis);
+            if (ParallaxRuntimePose.trimQuarters!=0)
+                grip=grip.rotate(GyroPose.Rotation.fromVector(0,0,-Math.toRadians(ParallaxRuntimePose.trimQuarters*.25)));
+        }
+        out[17] = (float)grip.x();
+        out[18] = (float)grip.y();
+        out[19] = (float)grip.z();
         return p.ns;
     }
 

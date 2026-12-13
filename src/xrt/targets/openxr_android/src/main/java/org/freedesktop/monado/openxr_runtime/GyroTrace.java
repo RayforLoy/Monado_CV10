@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from the Parallax project (GyroTrace.java), GPL-3.0-or-later.
 package org.freedesktop.monado.openxr_runtime;
 
 import java.io.IOException;
@@ -7,7 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.function.Consumer;
 
-/** Samples the predictor at 90 Hz and compares it with the next visual observation. */
+/** Sample at 90 Hz for diagnostics and twice that rate for the display. */
 final class GyroTrace {
     private static final long PERIOD_NS = 1_000_000_000L / 90;
     private static final long RESET_NS = 20_000_000L;
@@ -35,12 +33,9 @@ final class GyroTrace {
         if (nextTime == 0 || time - nextTime > RESET_NS || nextTime - time > RESET_NS) nextTime = time;
         if (time < nextTime) return;
         var sample = pose.sample(nextTime);
-        nextTime += PERIOD_NS;
+        nextTime += runtime == null ? PERIOD_NS : PERIOD_NS / 2;
         if (runtime != null) {
-            // Do not publish null samples: ParallaxRuntimePose.publish(null)
-            // clears the held pose, so every visual-anchor gap toggled the
-            // head pose off (visible as flicker). Hold the last pose instead.
-            if (sample != null) runtime.accept(sample);
+            runtime.accept(sample);
             return;
         }
         if (sample == null) return;

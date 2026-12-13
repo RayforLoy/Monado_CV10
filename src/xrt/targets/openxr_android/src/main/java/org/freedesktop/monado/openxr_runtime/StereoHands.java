@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Adapted from the Parallax project (StereoHands.java), GPL-3.0-or-later.
 package org.freedesktop.monado.openxr_runtime;
 
 import java.io.IOException;
@@ -29,8 +27,7 @@ final class StereoHands {
     record Pair(Fit left, Fit right) {}
     private record Match(Vec point, int left, int right) {}
     private record Triangle(double a, double b, double c, Rotation inverse, Vec mean) {}
-    private static final int W = 640, H = 480;
-    static final int LIMIT = 36;
+    private static final int W = 640, H = 480, LIMIT = 36;
     private static final int MAX_PAIRS = 92;
     private final int[] queue = new int[W*H];
     private final Camera first, second;
@@ -40,7 +37,7 @@ final class StereoHands {
     private int size;
     private final double[][] distances = new double[MAX_PAIRS][MAX_PAIRS];
 
-    static final class Camera {
+    private static final class Camera {
         final double fx, fy, cx, cy;
         final double[] d;
         final Rotation q;
@@ -100,44 +97,27 @@ final class StereoHands {
         }
     }
 
+    private final boolean onPlane;
+    private final double midY;
+
     StereoHands(byte[] locator, byte[] template) throws IOException {
+        this(locator, template, false);
+    }
+
+    StereoHands(byte[] locator, byte[] template, boolean onPlane) throws IOException {
+        this.onPlane = onPlane;
         var cameras=Cv10KitCalibration.locatorCameras(locator);
         first=new Camera(cameras[0]);
         second=new Camera(cameras[1]);
+        midY=(first.origin.y+second.origin.y)*.5;
         if (template.length!=0x1c38) throw new IOException("Missing kit LED geometry");
         var data=ByteBuffer.wrap(template).order(ByteOrder.LITTLE_ENDIAN);
         left=new Model(data,0);
         right=new Model(data,0xc18);
     }
 
-    private Cv10GpuSpots gpu;
-    private boolean gpuTried;
-    static volatile boolean dbgGpuActive;
-
     // Short-exposure buffers are exclusively owned by this worker. Flood fill consumes them.
     private int spots(Camera camera, byte[] image, Vec[] rays) {
-        if (!gpuTried) {
-            gpuTried = true;
-            // GPU spots measured 19ms/pair vs 3ms CPU flood fill on Adreno
-            // (SSBO round-trip + readback sync dominate); keep it dormant.
-            if (false) try {
-                gpu = new Cv10GpuSpots();
-                dbgGpuActive = true;
-                android.util.Log.i("Cv10GpuSpots", "GPU spots active");
-            } catch (Throwable failure) {
-                gpu = null;
-                android.util.Log.w("Cv10GpuSpots", "GPU spots unavailable, CPU flood fill used", failure);
-            }
-        }
-        if (gpu != null) {
-            try {
-                return gpu.spots(image, camera, rays);
-            } catch (Throwable failure) {
-                gpu = null;
-                dbgGpuActive = false;
-                android.util.Log.w("Cv10GpuSpots", "GPU spots failed, CPU flood fill used", failure);
-            }
-        }
         int count=0;
         for(int i=0;i<W*H;i++) {
             if((image[i]&255)<45) continue;
@@ -224,7 +204,7 @@ final class StereoHands {
         }
         double rms=Math.sqrt(total/(2*count));
         if(count<5 || rms>1.7) return;
-        if (!consistent(model, center)) return;
+        if (!onPlane && !consistent(model, center)) return;
         Fit prev=model.best;
         if(prev==null || count>prev.count || (count==prev.count && rms<prev.rms)) {
             model.best=new Fit(center,rotation,count,rms,usedA,usedB);
@@ -247,7 +227,7 @@ final class StereoHands {
         Vec step = new Vec(normal[0][6], normal[1][6], normal[2][6]);
         Rotation rot = Rotation.fromVector(normal[3][6], normal[4][6], normal[5][6])
                 .multiply(seed.rotation).normalized();
-        if (step.length() > .012 || !worn(rot) || rot.errorDegrees(seed.rotation) > 8) return seed;
+        if (step.length() > .012 || (!onPlane && !worn(rot)) || rot.errorDegrees(seed.rotation) > 8) return seed;
         Vec center = seed.center.plus(step);
         double sum = 0;
         for (int i=0; i<16; i++) {
@@ -271,26 +251,13 @@ final class StereoHands {
         for(Triangle t:model.seeds) {
             if(Math.abs(t.a-a)>eps || Math.abs(t.b-b)>eps || Math.abs(t.c-c)>eps) continue;
             Rotation rot=frame.multiply(t.inverse);
-            if (!worn(rot)) continue;
+            if (!onPlane && !worn(rot)) continue;
             Vec center=mean.minus(t.mean.rotate(rot));
-            if (collectCandidates) {
-                if (candCount >= Cv10GpuScore.MAX_CAND) {
-                    candOverflow = true;
-                } else {
-                    int cb = candCount * 8;
-                    candData[cb] = (float) center.x();
-                    candData[cb + 1] = (float) center.y();
-                    candData[cb + 2] = (float) center.z();
-                    candData[cb + 3] = (float) rot.x();
-                    candData[cb + 4] = (float) rot.y();
-                    candData[cb + 5] = (float) rot.z();
-                    candData[cb + 6] = (float) rot.w();
-                    candData[cb + 7] = model == left ? 0f : 1f;
-                    candCount++;
-                }
-            } else {
-                score(model,center,rot);
-            }
+            // Only the explicit resting calibration has a prescribed X/Y-left, A/B-right
+            // layout. The rings rest at a roll that is not valid for the worn filter.
+            if (onPlane && ((model==left ? midY-center.y : center.y-midY) < .025 ||
+                    center.z < -.65 || center.z > -.15)) continue;
+            score(model,center,rot);
         }
     }
 
@@ -457,27 +424,12 @@ final class StereoHands {
 
     private long lastFrameNs = Long.MIN_VALUE;
 
-    // Temporary per-stage timings (ns, cumulative) for GPU-port targeting.
-    static volatile long dbgSpotsNs, dbgTriNs, dbgSearchNs, dbgFollowNs;
-    static volatile int dbgSpotsCalls;
-
-    // GPU candidate scoring state (one detection thread).
-    private Cv10GpuScore gpuScore;
-    private boolean gpuScoreTried;
-    private int gpuScoreFails;
-    static volatile boolean dbgGpuScoreActive;
-    private boolean collectCandidates;
-    private boolean candOverflow;
-    private int candCount;
-    private final float[] candData = new float[Cv10GpuScore.MAX_CAND * 8];
-    private final float[] gpuPairPts = new float[MAX_PAIRS * 3];
-    private final int[] gpuPairIdx = new int[MAX_PAIRS * 2];
-    private final float[] gpuRaysA = new float[LIMIT * 3];
-    private final float[] gpuRaysB = new float[LIMIT * 3];
-    private final float[] gpuOrigins = new float[6];
-    private final float[] gpuLeds = new float[32 * 3];
-
-    private void runTriangleSearch() {
+    Pair detect(byte[] imageA, byte[] imageB, long ns) {
+        if (ns <= lastFrameNs) return new Pair(null, null);
+        lastFrameNs = ns;
+        left.best=right.best=null;
+        int na=spots(first,imageA,raysA), nb=spots(second,imageB,raysB);
+        if(na<2 || nb<2 || !triangulate(na,nb)) return new Pair(null,null);
         int budget=500;
         outer: for(int i=0;i<size;i++) for(int j=0;j<i;j++) {
             double a=distances[i][j];
@@ -491,125 +443,6 @@ final class StereoHands {
                 tryTriangle(right,u,v,k);
             }
         }
-    }
-
-    // Disabled: the per-frame glFinish readback stalls the LED thread
-    // irregularly under compositor GPU load and shows up as ray judder.
-    private boolean gpuScoreDisabled = true;
-
-    /** Collect candidates, score them on GPU, apply CPU selection. False = caller reruns CPU. */
-    private boolean gpuScoreSearch() {
-        if (gpuScoreDisabled) return false;
-        if (!gpuScoreTried) {
-            gpuScoreTried = true;
-            try {
-                gpuScore = new Cv10GpuScore();
-                dbgGpuScoreActive = true;
-                android.util.Log.i("Cv10GpuScore", "GPU triangle scoring active");
-            } catch (Throwable failure) {
-                gpuScore = null;
-                android.util.Log.w("Cv10GpuScore", "GPU scoring unavailable, CPU used", failure);
-            }
-        }
-        if (gpuScore == null) return false;
-        collectCandidates = true;
-        candCount = 0;
-        candOverflow = false;
-        runTriangleSearch();
-        collectCandidates = false;
-        if (candOverflow) return false;
-        try {
-            applyGpuScores(runGpuScore());
-            return true;
-        } catch (Throwable failure) {
-            if (++gpuScoreFails >= 3) {
-                gpuScore = null;
-                dbgGpuScoreActive = false;
-            }
-            android.util.Log.w("Cv10GpuScore", "GPU scoring failed, CPU scoring collected candidates", failure);
-            scoreCollectedCandidates();
-            return true;
-        }
-    }
-
-    private int[] runGpuScore() {
-        for (int i = 0; i < size; i++) {
-            Match m = pairs[i];
-            gpuPairPts[i * 3] = (float) m.point.x();
-            gpuPairPts[i * 3 + 1] = (float) m.point.y();
-            gpuPairPts[i * 3 + 2] = (float) m.point.z();
-            gpuPairIdx[i * 2] = m.left;
-            gpuPairIdx[i * 2 + 1] = m.right;
-        }
-        for (int i = 0; i < LIMIT; i++) {
-            Vec a = raysA[i], b = raysB[i];
-            gpuRaysA[i * 3] = a == null ? 0f : (float) a.x();
-            gpuRaysA[i * 3 + 1] = a == null ? 0f : (float) a.y();
-            gpuRaysA[i * 3 + 2] = a == null ? 0f : (float) a.z();
-            gpuRaysB[i * 3] = b == null ? 0f : (float) b.x();
-            gpuRaysB[i * 3 + 1] = b == null ? 0f : (float) b.y();
-            gpuRaysB[i * 3 + 2] = b == null ? 0f : (float) b.z();
-        }
-        gpuOrigins[0] = (float) first.origin.x();
-        gpuOrigins[1] = (float) first.origin.y();
-        gpuOrigins[2] = (float) first.origin.z();
-        gpuOrigins[3] = (float) second.origin.x();
-        gpuOrigins[4] = (float) second.origin.y();
-        gpuOrigins[5] = (float) second.origin.z();
-        for (int i = 0; i < 16; i++) {
-            Vec l = left.leds[i], r = right.leds[i];
-            gpuLeds[i * 3] = (float) l.x(); gpuLeds[i * 3 + 1] = (float) l.y(); gpuLeds[i * 3 + 2] = (float) l.z();
-            gpuLeds[48 + i * 3] = (float) r.x(); gpuLeds[48 + i * 3 + 1] = (float) r.y(); gpuLeds[48 + i * 3 + 2] = (float) r.z();
-        }
-        return gpuScore.run(candData, candCount, size, gpuPairPts, gpuPairIdx,
-                gpuRaysA, gpuRaysB, gpuOrigins, gpuLeds);
-    }
-
-    private void applyGpuScores(int[] outs) {
-        for (int ci = 0; ci < candCount; ci++) {
-            int base = ci * 24;
-            int count = outs[base];
-            if (count < 5) continue;
-            double rms = Float.intBitsToFloat(outs[base + 1]);
-            if (rms > 1.7) continue;
-            int b = ci * 8;
-            Model model = candData[b + 7] < 0.5f ? left : right;
-            Vec center = new Vec(candData[b], candData[b + 1], candData[b + 2]);
-            if (!consistent(model, center)) continue;
-            Fit prev = model.best;
-            if (prev == null || count > prev.count || (count == prev.count && rms < prev.rms)) {
-                Rotation rot = new Rotation(candData[b + 3], candData[b + 4], candData[b + 5], candData[b + 6]);
-                long usedA = (outs[base + 2] & 0xffffffffL) | ((outs[base + 3] & 0xffffffffL) << 32);
-                long usedB = (outs[base + 4] & 0xffffffffL) | ((outs[base + 5] & 0xffffffffL) << 32);
-                model.best = new Fit(center, rot, count, rms, usedA, usedB);
-                for (int l = 0; l < 16; l++) model.bestPairs[l] = outs[base + 6 + l];
-            }
-        }
-    }
-
-    private void scoreCollectedCandidates() {
-        for (int ci = 0; ci < candCount; ci++) {
-            int b = ci * 8;
-            Model model = candData[b + 7] < 0.5f ? left : right;
-            Vec center = new Vec(candData[b], candData[b + 1], candData[b + 2]);
-            Rotation rot = new Rotation(candData[b + 3], candData[b + 4], candData[b + 5], candData[b + 6]);
-            score(model, center, rot);
-        }
-    }
-
-    Pair detect(byte[] imageA, byte[] imageB, long ns) {
-        if (ns <= lastFrameNs) return new Pair(null, null);
-        lastFrameNs = ns;
-        left.best=right.best=null;
-        long t0 = System.nanoTime();
-        int na=spots(first,imageA,raysA), nb=spots(second,imageB,raysB);
-        long t1 = System.nanoTime();
-        dbgSpotsNs += t1 - t0; dbgSpotsCalls++;
-        if(na<2 || nb<2 || !triangulate(na,nb)) { dbgTriNs += System.nanoTime() - t1; return new Pair(null,null); }
-        dbgTriNs += System.nanoTime() - t1;
-        if (!gpuScoreSearch()) runTriangleSearch();
-        long t2 = System.nanoTime();
-        dbgSearchNs += t2 - t1;
         Fit a=left.best,b=right.best;
         if(a!=null && b!=null && ((a.leftMask&b.leftMask)!=0 || (a.rightMask&b.rightMask)!=0 ||
                 a.center.minus(b.center).length()<0.09)) {
@@ -617,9 +450,10 @@ final class StereoHands {
             else if(b.count>a.count || b.rms+0.35<a.rms) a=null;
             else a=b=null;
         }
+        // No previous pose, extrapolation, or partially visible matches in plane calibration.
+        if (onPlane) return new Pair(a==null ? null : refine(left), b==null ? null : refine(right));
         if (a == null) a = follow(left, b, ns, na, nb);
         if (b == null) b = follow(right, a, ns, na, nb);
-        dbgFollowNs += System.nanoTime() - t2;
         // Retain the original seed for follow(), which searches from the triangle rotation.
         remember(left,a,ns);
         remember(right,b,ns);

@@ -7,15 +7,29 @@ import java.util.function.ToDoubleFunction;
 import org.freedesktop.monado.openxr_runtime.GyroPose.Rotation;
 import org.freedesktop.monado.openxr_runtime.StereoHands.Vec;
 
-/** All geometry in metres. Only simultaneous optical observations enter the fit. */
+/** All geometry in metres. Only fresh paired optical observations enter the fit. */
 final class PlaneCalibration {
     static final long DURATION = 5_000_000_000L;
     record Geometry(double lens, double grip) {}
     // Measured on a CV10 and the original Huawei controllers, buttons tilted upward.
     static final Geometry CV10 = new Geometry(.022, .025);
     record Reading(long ns, Vec left, Vec right, Vec up) {}
-    record Result(double left, double right, Vec up, double eyeHeight) {}
-    record Floor(Vec anchor, Rotation level, double eyeHeight) {
+    // Level the optical coordinates before correcting the lens-to-grip height.
+    // A bias computed along gravity cannot be added to an unlevelled camera Y.
+    record Alignment(Rotation level, double left, double right) {
+        Vec grip(Vec ring, boolean isRight) {
+            Vec p=ring.rotate(level);
+            return new Vec(p.x(),p.y()+(isRight ? right : left),p.z());
+        }
+    }
+    static Rotation level(Vec n) {
+        return new Rotation(-n.z(), 0, n.x(), 1+n.y()).normalized();
+    }
+    record Result(double left, double right, Vec up,
+                  double changeLeft, double changeRight) {
+        Alignment alignment() { return new Alignment(level(up),left,right); }
+    }
+    record Floor(Vec anchor, Rotation level, Rotation local, double eyeHeight) {
         Vec position(Vec point) {
             Vec relative = point.minus(anchor).rotate(level);
             return relative.plus(new Vec(anchor.x(), eyeHeight, anchor.z()));
@@ -24,8 +38,54 @@ final class PlaneCalibration {
             Vec n = up.rotate(orientation).unit();
             if (!(n.y() > .65)) throw new IllegalArgumentException("眼镜倾斜过大，请按正常方向放平后重试");
             // Shortest rotation from the measured up axis to world +Y. Do not reset heading.
-            Rotation level = new Rotation(-n.z(), 0, n.x(), 1+n.y()).normalized();
-            return new Floor(point, level, eyeHeight);
+            Rotation level = PlaneCalibration.level(n);
+            return new Floor(point, level, PlaneCalibration.level(up), eyeHeight);
+        }
+    }
+
+    static double eyeHeight(double cm) {
+        if (!(cm>=0 && cm<=250)) throw new IllegalArgumentException("请输入 0～250 厘米");
+        return cm/100 + CV10.lens;
+    }
+
+    // Floor capture uses independent visual observations. Repeated gyro predictions
+    // of the same visual frame must not count as multiple stationary observations.
+    static final class FloorSamples {
+        private record Sample(Vec point, Rotation rotation, Vec up) {}
+        private final ArrayList<Sample> samples=new ArrayList<>();
+        private final long start;
+        private long first, last;
+        FloorSamples(long start) { this.start=start; }
+        int count() { return samples.size(); }
+
+        void add(long visualNs, Vec point, Rotation rotation, Vec acceleration, double omega) {
+            if (visualNs<=start || visualNs<=last || visualNs-start>DURATION) return;
+            if (!(omega>=0 && omega<.12 && Math.abs(acceleration.length()-9.81)<.65)) return;
+            Vec up=acceleration.unit();
+            if (!(up.y()>.70 && Double.isFinite(point.length()))) return;
+            if (samples.isEmpty()) first=visualNs;
+            last=visualNs;
+            samples.add(new Sample(point,rotation,up));
+        }
+
+        Floor finish(double cm) {
+            double height=eyeHeight(cm);
+            if (count()<10 || last-first<1_500_000_000L || last-start<DURATION-500_000_000L)
+                throw new IllegalArgumentException("背景定位不足，请让镜头朝向明亮的门框或家具，再放稳眼镜");
+            Sample base=samples.get(count()/2);
+            Vec sum=new Vec(0,0,0), vertical=new Vec(0,0,0);
+            int stable=0;
+            for (Sample s:samples) {
+                if (s.point.minus(base.point).length()>.02 ||
+                        s.rotation.errorDegrees(base.rotation)>1.5 || s.up.dot(base.up)<.999) continue;
+                sum=sum.plus(s.point);
+                vertical=vertical.plus(s.up.rotate(s.rotation));
+                stable++;
+            }
+            if (stable*5<count()*4 || samples.get(count()-1).point.minus(base.point).length()>.02)
+                throw new IllegalArgumentException("眼镜或背景有移动，请在稳定的平面上重试");
+            Vec local=vertical.unit().rotate(base.rotation.inverse());
+            return Floor.at(sum.scale(1.0/stable),base.rotation,local,height);
         }
     }
 
@@ -62,11 +122,10 @@ final class PlaneCalibration {
                 median(r->vector.apply(r).z()));
     }
 
-    Result finish(double planeHeight, Geometry model) {
-        if (!(planeHeight >= 0 && planeHeight <= 2.5)) throw new IllegalArgumentException("平面高度请输入 0～250 厘米");
+    Result finish(Geometry model) {
         if (count() < 30 || last-samples.get(0).ns < 3_500_000_000L ||
                 last-start < DURATION-500_000_000L)
-            throw new IllegalArgumentException("有效双手画面不足，请唤醒手柄，确认两只灯环都能看到");
+            throw new IllegalArgumentException("有效配对不足，请唤醒手柄并让两只灯环分别位于镜头中线两侧");
         Vec l=medianPoint(Reading::left), r=medianPoint(Reading::right), up=medianPoint(Reading::up).unit();
         int good=0;
         for (Reading s:samples) {
@@ -80,6 +139,6 @@ final class PlaneCalibration {
         double left = target-yl, right = target-yr;
         if (!(Math.max(Math.abs(left), Math.abs(right)) <= .15))
             throw new IllegalArgumentException("修正量过大，请检查眼镜和手柄是否在同一平面");
-        return new Result(left,right,up,planeHeight+model.lens);
+        return new Result(left,right,up,target-l.y(),target-r.y());
     }
 }

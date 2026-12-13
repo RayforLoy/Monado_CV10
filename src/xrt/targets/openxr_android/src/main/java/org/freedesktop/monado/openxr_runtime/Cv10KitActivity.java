@@ -56,6 +56,10 @@ public final class Cv10KitActivity extends Activity {
     private UsbDevice waitingForUsb;
     private enum HidAction { SAMPLE, CALIBRATION, HEAD_SLAM, OPENXR, OPENXR_KIT }
     private HidAction requestedHid;
+    private boolean useOptical;
+    private boolean cinema;
+    private TextView kitStatusLine;
+    private Runnable kitRefresh;
     private Thread hidWorker;
     private Cv10KitCamera camera;
     private int cameraFrames, metadataFrames;
@@ -104,11 +108,30 @@ public final class Cv10KitActivity extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
         content.setPadding(pad, pad, pad, pad);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         setContentView(scroll);
+        if (Cv10KitTrackingService.available(this)) {
+            addButton(content, "观影模式 · 固定视点 3DoF + 双手柄光学 6DoF", () -> startParallax(true, true));
+            addButton(content, "空间模式 · 头显与双手柄 6DoF", () -> startParallax(true, false));
+            addButton(content, "启用 Parallax 头显定位 + 双手柄指向（3DoF 模拟位置）", () -> startParallax(false, false));
+            addButton(content, "原厂 SDK 实验 · OpenXR 双手与头显定位",
+                    () -> requestHid(HidAction.OPENXR_KIT));
+            addButton(content, "停止 OpenXR 定位",
+                    () -> stopService(new Intent(this, Cv10KitTrackingService.class)));
+            addOutput(content).setText("切换模式前请退出 VR 应用，点击「停止 OpenXR 定位」。观影模式只跟踪头部转动，空间模式还跟踪平移。\n让两只灯环同时进入视野，失跟时自动估算位置。面向前方，手柄水平前指，按住各自的摇杆约 1 秒回正。扳机选择。");
+            trackingStatus = addOutput(content);
+            kitStatusLine = addOutput(content);
+            kitRefresh = () -> {
+                if (kitStatusLine != null) kitStatusLine.setText(kitStatusText());
+                main.postDelayed(kitRefresh, 500);
+            };
+            main.postDelayed(kitRefresh, 500);
+            addButton(content, "Controller assignment \u00b7 adjust", this::showAssignmentDialog);
+            HandHeight.addControls(content);
+        }
         addButton(content, "Refresh USB and camera devices · 刷新 USB 与相机", this::refresh);
         inventory = addOutput(content);
         addButton(content, "Sample locator HID · 采样定位器 HID", () -> requestHid(HidAction.SAMPLE));
@@ -127,15 +150,6 @@ public final class Cv10KitActivity extends Activity {
                 () -> selectSlamFile(IMPORT_HAND_CONFIG));
         addButton(content, "Replay both 6DoF controllers · 离线回放左右 6DoF 手柄", this::replayHands);
         slamStatus = addOutput(content);
-        if (Cv10KitTrackingService.available(this)) {
-            addButton(content, "Start OpenXR head tracking · 启用 OpenXR 头显定位", () -> requestHid(HidAction.OPENXR));
-            addButton(content, "Start OpenXR 6DoF kit · 启用 OpenXR 双手与头显定位",
-                    () -> requestHid(HidAction.OPENXR_KIT));
-            addButton(content, "Stop OpenXR head tracking · 停止 OpenXR 头显定位",
-                    () -> startService(new Intent(this, Cv10KitTrackingService.class)
-                            .setAction(Cv10KitTrackingService.STOP)));
-            trackingStatus = addOutput(content);
-        }
         if (Cv10KitSlam.available(this)) slamStatus.setText("Huawei SLAM module available · 原厂 SLAM 模块已就绪");
         refresh();
     }
@@ -194,9 +208,125 @@ public final class Cv10KitActivity extends Activity {
         inventory.setText(details);
     }
 
+    private void startParallax(boolean optical, boolean fixedView) {
+        if (waitingForUsb != null || hidWorker != null) return;
+        useOptical = optical;
+        cinema = fixedView;
+        requestHid(HidAction.OPENXR);
+    }
+    private String kitStatusText() {
+        String state = "6DoF Kit";
+        try {
+            state += Cv10KitTrackingService.busy() ? " \u00b7 Tracking" : " \u00b7 Stopped";
+        } catch (Throwable ignored) {
+        }
+        return state + "\n" + kitAssignmentText();
+    }
+
+    private String kitAssignmentText() {
+        try {
+            Class<?> roles = Class.forName(
+                    "org.freedesktop.monado.auxiliary.Cv10ControllerRoles");
+            java.lang.reflect.Method mode = roles.getDeclaredMethod("mode", Context.class);
+            mode.setAccessible(true);
+            java.lang.reflect.Method phoneRight =
+                    roles.getDeclaredMethod("phoneIsRight", Context.class);
+            phoneRight.setAccessible(true);
+            Object target = null;
+            try {
+                mode.invoke(null, this);
+            } catch (Throwable notStatic) {
+                java.lang.reflect.Constructor<?> ctor = roles.getDeclaredConstructor();
+                ctor.setAccessible(true);
+                target = ctor.newInstance();
+            }
+            int value = (Integer) mode.invoke(target, this);
+            boolean right = (Boolean) phoneRight.invoke(target, this);
+            return "Controller assignment \u00b7 mode=" + value + " \u00b7 phone="
+                    + (right ? "right" : "left");
+        } catch (Throwable failure) {
+            android.util.Log.w("Cv10Kit", "assignment read failed", failure);
+            return "Controller assignment \u00b7 unavailable";
+        }
+    }
+    private void showAssignmentDialog() {
+        final int[] mode = {0};
+        final boolean[] phoneRight = {false};
+        try {
+            mode[0] = modeValue();
+            phoneRight[0] = phoneRightValue();
+        } catch (Throwable ignored) {
+        }
+        android.widget.Button modeButton = new android.widget.Button(this);
+        android.widget.Button sideButton = new android.widget.Button(this);
+        Runnable labels = () -> {
+            modeButton.setText("Mode: " + mode[0]);
+            sideButton.setText("Phone: " + (phoneRight[0] ? "right" : "left"));
+        };
+        labels.run();
+        modeButton.setOnClickListener(v -> { mode[0] = (mode[0] + 1) % 4; labels.run(); });
+        sideButton.setOnClickListener(v -> { phoneRight[0] = !phoneRight[0]; labels.run(); });
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+        box.addView(modeButton);
+        box.addView(sideButton);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Controller assignment")
+                .setView(box)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    saveAssignment(phoneRight[0], mode[0]);
+                    if (kitStatusLine != null) kitStatusLine.setText(kitStatusText());
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private Class<?> rolesClass() throws Exception {
+        return Class.forName("org.freedesktop.monado.auxiliary.Cv10ControllerRoles");
+    }
+
+    private Object invokeRoles(java.lang.reflect.Method method, Object... args) throws Exception {
+        try {
+            return method.invoke(null, args);
+        } catch (NullPointerException | IllegalArgumentException notStatic) {
+            java.lang.reflect.Constructor<?> ctor =
+                    method.getDeclaringClass().getDeclaredConstructor();
+            ctor.setAccessible(true);
+            return method.invoke(ctor.newInstance(), args);
+        }
+    }
+
+    private int modeValue() throws Exception {
+        java.lang.reflect.Method mode = rolesClass().getDeclaredMethod("mode", Context.class);
+        mode.setAccessible(true);
+        return (Integer) invokeRoles(mode, this);
+    }
+
+    private boolean phoneRightValue() throws Exception {
+        java.lang.reflect.Method phoneRight =
+                rolesClass().getDeclaredMethod("phoneIsRight", Context.class);
+        phoneRight.setAccessible(true);
+        return (Boolean) invokeRoles(phoneRight, this);
+    }
+
+    private void saveAssignment(boolean phoneRight, int mode) {
+        try {
+            java.lang.reflect.Method save = rolesClass().getDeclaredMethod(
+                    "save", Context.class, boolean.class, int.class);
+            save.setAccessible(true);
+            invokeRoles(save, this, phoneRight, mode);
+        } catch (Throwable failure) {
+            android.util.Log.w("Cv10Kit", "assignment save failed", failure);
+        }
+    }
+
     private void requestHid(HidAction operation) {
         if (hidWorker != null || waitingForUsb != null) return;
         if (Cv10KitTrackingService.busy()) {
+            if (operation == HidAction.OPENXR)
+                android.widget.Toast.makeText(this, "请先退出 VR 应用并停止 OpenXR 定位，再切换模式。", android.widget.Toast.LENGTH_LONG).show();
             hidStatus.setText("OpenXR locator tracking is using the HID interface.");
             return;
         }
@@ -206,7 +336,7 @@ public final class Cv10KitActivity extends Activity {
         }
         if (operation == HidAction.HEAD_SLAM || operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT) {
             if (camera != null || cameraSave != null || slamWorker != null) return;
-            if (!Cv10KitSlam.available(this)) {
+            if (operation != HidAction.OPENXR && !Cv10KitSlam.available(this)) {
                 hidStatus.setText("Import the original ARM64 libarvr_slam.so first.");
                 return;
             }
@@ -249,6 +379,8 @@ public final class Cv10KitActivity extends Activity {
             try {
                 startForegroundService(new Intent(this, Cv10KitTrackingService.class)
                         .putExtra(UsbManager.EXTRA_DEVICE, device)
+                        .putExtra(Cv10KitTrackingService.EXTRA_OPTICAL, useOptical && operation == HidAction.OPENXR)
+                        .putExtra(Cv10KitTrackingService.EXTRA_CINEMA, cinema && operation == HidAction.OPENXR)
                         .putExtra(Cv10KitTrackingService.EXTRA_HANDS, operation == HidAction.OPENXR_KIT));
                 hidStatus.setText("");
             } catch (RuntimeException failure) {
@@ -496,9 +628,6 @@ public final class Cv10KitActivity extends Activity {
                 public void onImage(Image image) { readCameraFrame(image); }
 
                 @Override
-                public void onStereo(Cv10KitReport.StereoFrame frame) { readStereoFrame(frame); }
-
-                @Override
                 public void onFailure(String message) { failCamera(message); }
             });
             cameraFrames = 0;
@@ -539,26 +668,6 @@ public final class Cv10KitActivity extends Activity {
                         "OV580 frame %d · device %d ns · exposure %d µs · marker %02X",
                         decoded.frameNumber, decoded.deviceNs, decoded.exposureUs, decoded.frameMarker));
             }
-        }
-    }
-
-    private void readStereoFrame(Cv10KitReport.StereoFrame stereo) {
-        cameraFrames++;
-        if (headSample != null) {
-            headSample.frame.set(stereo);
-        } else if (firstStereo == null) {
-            firstImageTimestampNs = stereo.frame.deviceNs;
-            firstCallbackNs = SystemClock.elapsedRealtimeNanos();
-            firstStereo = stereo;
-        }
-        metadataFrames++;
-        if (metadataFrames == 1 || metadataFrames % 15 == 0) {
-            // Raw UVC delivery runs on the camera worker thread; view updates must go to main.
-            Cv10KitReport.Frame decoded = stereo.frame;
-            String message = String.format(Locale.ROOT,
-                    "OV580 frame %d · device %d ns · exposure %d µs · marker %02X",
-                    decoded.frameNumber, decoded.deviceNs, decoded.exposureUs, decoded.frameMarker);
-            main.post(() -> { if (!isDestroyed()) cameraStatus.setText(message); });
         }
     }
 
@@ -610,12 +719,8 @@ public final class Cv10KitActivity extends Activity {
 
     private void failCamera(String message) {
         if (headSample != null) headSample.cameraFailure = message;
-        // Camera callbacks can arrive on the raw UVC worker thread.
-        main.post(() -> {
-            if (isDestroyed()) return;
-            closeCamera();
-            cameraStatus.setText(message);
-        });
+        closeCamera();
+        cameraStatus.setText(message);
     }
 
     private void closeCamera() {

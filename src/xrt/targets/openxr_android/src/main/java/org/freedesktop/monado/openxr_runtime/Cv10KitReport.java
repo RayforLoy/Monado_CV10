@@ -47,25 +47,6 @@ final class Cv10KitReport {
         final float ax, ay, az, gx, gy, gz, stickX, stickY, trigger, grip;
         final int mx, my, mz;
 
-        private Hand(Hand source, long arrivalNs) {
-            clockTicks = source.clockTicks;
-            deviceNs = arrivalNs;
-            clockMultiplier = source.clockMultiplier;
-            buttons = source.buttons;
-            touches = source.touches;
-            gripTouch = source.gripTouch;
-            batteryField = source.batteryField;
-            ax = source.ax; ay = source.ay; az = source.az;
-            gx = source.gx; gy = source.gy; gz = source.gz;
-            stickX = source.stickX; stickY = source.stickY;
-            trigger = source.trigger; grip = source.grip;
-            mx = source.mx; my = source.my; mz = source.mz;
-        }
-
-        Hand withArrivalTime(long arrivalNs) {
-            return new Hand(this, arrivalNs);
-        }
-
         private Hand(ByteBuffer data, int start) {
             buttons = u8(data, start);
             clockTicks = Integer.toUnsignedLong(Integer.reverseBytes(data.getInt(start + 1)));
@@ -155,6 +136,10 @@ final class Cv10KitReport {
 
         HmdPose toHmd() {
             if (!valid()) return null;
+            return hmdFromLocator(x, y, z, qx, qy, qz, qw);
+        }
+
+        static HmdPose hmdFromLocator(float x, float y, float z, float qx, float qy, float qz, float qw) {
             // Factory alignment from TransSlamCoord2Hmd. Apply the rotated lever arm in SLAM space first.
             float[] aligned = multiply(qx, qy, qz, qw, 0.211309f, 0.211309f, 0.0468461f, 0.953154f);
             float ax = aligned[0], ay = aligned[1], az = aligned[2], aw = aligned[3];
@@ -170,17 +155,6 @@ final class Cv10KitReport {
             return new float[] {w * u + x * t + y * s - z * v, w * v - x * s + y * t + z * u,
                     w * s + x * v - y * u + z * t, w * t - x * u - y * v - z * s};
         }
-
-        /** Same factory alignment as toHmd(), for locator poses supplied as components. */
-        static HmdPose hmdFromLocator(float x, float y, float z, float qx, float qy, float qz, float qw) {
-            float[] aligned = multiply(qx, qy, qz, qw, 0.211309f, 0.211309f, 0.0468461f, 0.953154f);
-            float ax = aligned[0], ay = aligned[1], az = aligned[2], aw = aligned[3];
-            float[] lever = multiply(ax, ay, az, aw, -0.059f, -0.029f, 0.018f, 0);
-            float[] rotated = multiply(lever[0], lever[1], lever[2], lever[3], -ax, -ay, -az, aw);
-            float s = (float) Math.sqrt(0.5);
-            float[] orientation = multiply(ax, az, -ay, aw, s, 0, 0, s);
-            return new HmdPose(x - rotated[0], z - rotated[2], -y + rotated[1], orientation);
-        }
     }
 
     static final class HmdPose {
@@ -195,15 +169,6 @@ final class Cv10KitReport {
             qy = q[1] * inverseNorm;
             qz = q[2] * inverseNorm;
             qw = q[3] * inverseNorm;
-        }
-
-        /** Build a pose from a synthetic grip fallback (already in HMD axes). */
-        static HmdPose synthetic(float x, float y, float z, float[] q) {
-            return new HmdPose(x, y, z, q);
-        }
-
-        static HmdPose of(float x, float y, float z, float qx, float qy, float qz, float qw) {
-            return new HmdPose(x, y, z, new float[] {qx, qy, qz, qw});
         }
     }
 
@@ -232,22 +197,10 @@ final class Cv10KitReport {
     }
 
     static Hand hand(byte[] report, boolean right) {
-        return hand(report, right, 0);
-    }
-
-    /**
-     * Some kit firmware revisions keep the controller's low-power magnetometer and stick live
-     * but never start its IMU clock (clockTicks stays zero). The OEM parser also rejects those
-     * records, but for us they still carry useful motion signal. When {@code fallbackNs} is
-     * non-zero and the clock is stopped, use the HID arrival time instead of dropping the record.
-     */
-    static Hand hand(byte[] report, boolean right, long fallbackNs) {
         int start = HAND_RECORD + (right ? HAND_STRIDE : 0);
         if (report.length < start + 0x23 || report[0x30] != 0x20) return null;
         Hand hand = new Hand(ByteBuffer.wrap(report).order(ByteOrder.LITTLE_ENDIAN), start);
-        if (hand.clockTicks != 0) return hand;
-        if (fallbackNs <= 0) return null;
-        return hand.withArrivalTime(fallbackNs);
+        return hand.clockTicks != 0 ? hand : null;
     }
 
     static Frame frame(ByteBuffer plane, int rowStride, int pixelStride) {
@@ -263,6 +216,12 @@ final class Cv10KitReport {
     static StereoFrame stereo(ByteBuffer plane, int rowStride, int pixelStride) {
         Frame metadata = frame(plane, rowStride, pixelStride);
         return metadata == null ? null : new StereoFrame(metadata, plane, rowStride);
+    }
+
+    static StereoFrame trackingFrame(ByteBuffer plane) {
+        Frame metadata = frame(plane, FRAME_WIDTH, 1);
+        return metadata == null || metadata.frameMarker != 0
+                ? null : new StereoFrame(metadata, plane, FRAME_WIDTH);
     }
 
     private static int u8(ByteBuffer buffer, int at) {

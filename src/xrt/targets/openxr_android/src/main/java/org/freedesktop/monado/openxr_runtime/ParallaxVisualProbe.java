@@ -1,0 +1,392 @@
+package org.freedesktop.monado.openxr_runtime;
+
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
+
+import org.opencv.android.OpenCVLoader;
+import org.opencv.core.Core;
+
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.ObjLongConsumer;
+import java.util.function.LongPredicate;
+
+/** Runs the same visual estimator on a saved recording or on the USB stereo stream. */
+public final class ParallaxVisualProbe {
+    private static final int PARAMETER_BYTES = 0x840;
+    private static final int IMAGE_BYTES = Cv10KitReport.CAMERA_WIDTH * Cv10KitReport.CAMERA_HEIGHT;
+    private static final int LIVE_KEYFRAME_FRAMES = 15;
+    private static final int MIN_LIVE_LANDMARKS = 24;
+    private static final int REPLAY_KEYFRAME_FRAMES = 54;
+    private static final int LIVE_SECONDS = 15;
+    private static final long STREAM_TIMEOUT_NS = 5_000_000_000L;
+    private static final int PXL1 = 0x50584c31;
+    private static final long MAX_CAMERA_LAG_NS = 250_000_000L;
+    private static final long MAX_CAMERA_LEAD_NS = 25_000_000L;
+
+    private ParallaxVisualProbe() {}
+
+    private static volatile OpticalHands optical;
+    static String handStatus(long now) {
+        OpticalHands hands = optical;
+        return hands == null ? "双手柄 3DoF · 模拟位置" : hands.status(now);
+    }
+    static long ring(boolean right, long now, float[] out) {
+        OpticalHands hands = optical;
+        return hands == null ? 0 : hands.read(right, now, out);
+    }
+
+    private record Frame(long time, byte[] left, byte[] right) {}
+    @FunctionalInterface
+    public interface VideoInput {
+        void capture(int seconds, Consumer<byte[]> frames, LongPredicate validClock) throws IOException;
+    }
+    public record Result(int received, int dropped, int processed, int solved, int keyframe,
+                         int landmarks, int imuSamples, double medianMs, double p95Ms, String csv,
+                         int gyroSamples, int compared, double gyroErrorP95, double holdErrorP95,
+                         String gyroCsv, String comparisonCsv) {}
+
+    public static Result replay(Path recording) throws IOException, InterruptedException {
+        initialize();
+        try (var candidates = new Recording(recording);
+             var estimator = new StereoOdometry(candidates.parameters);
+             var input = new Recording(recording)) {
+            for (int index = 0; index < REPLAY_KEYFRAME_FRAMES; index++) {
+                checkInterrupted();
+                var frame = candidates.read();
+                if (frame == null) break;
+                consider(estimator, frame, index);
+            }
+            ensureLandmarks(estimator);
+            var gyro = new GyroTrace(input.parameters);
+            var trace = new Trace(gyro);
+            int[] imuCount = {0};
+            ImuReader motion = (time, gx, gy, gz) -> {
+                gyro.imu(time, gx, gy, gz);
+                imuCount[0]++;
+            };
+            int index = 0;
+            for (Frame frame; (frame = input.read(motion)) != null; index++) {
+                checkInterrupted();
+                trace.log(estimator, frame);
+            }
+            return trace.result(estimator, index, 0, imuCount[0]);
+        }
+    }
+
+    public static Result live(UsbManager usb, UsbDevice device, VideoInput video,
+                              Runnable ready)
+            throws IOException, InterruptedException {
+        return live(usb, device, video, ready, null, null, null, null);
+    }
+
+    static void runRuntime(UsbManager usb, UsbDevice device, VideoInput video, Consumer<String> progress,
+                           ParallaxRuntimePose runtime, ObjLongConsumer<byte[]> inputs, byte[] template)
+            throws IOException, InterruptedException {
+        live(usb, device, video, () -> {}, runtime, progress, inputs, template);
+    }
+
+    private static Result live(UsbManager usb, UsbDevice device, VideoInput video, Runnable ready,
+                               ParallaxRuntimePose runtime, Consumer<String> progress, ObjLongConsumer<byte[]> inputs, byte[] template)
+            throws IOException, InterruptedException {
+        boolean cinema = runtime != null && runtime.cinema();
+        if (!cinema) initialize();
+        try (var hid = Cv10KitHid.open(usb, device)) {
+            var calibration = Cv10KitCalibration.read(hid, Cv10KitCalibration.Component.LOCATOR);
+            if (calibration == null) throw new IOException("读不到定位器标定。");
+            byte[] parameters = cinema ? null : Cv10KitSlamParameters.encode(Cv10KitCalibration.locatorCameras(calibration.data),
+                    Cv10KitCalibration.locatorImu(calibration.data));
+            var imuCount = new AtomicInteger();
+            var imuTime = new AtomicLong();
+            var gyro = cinema ? null : new GyroTrace(parameters, runtime == null ? null : runtime::publish);
+            var imuArrival = new AtomicLong(System.nanoTime());
+            var sensor = Executors.newSingleThreadExecutor();
+            var motion = sensor.submit(() -> {
+                long lastTime = 0;
+                while (!Thread.currentThread().isInterrupted()) {
+                    byte[] report = hid.read(50);
+                    long arrival = System.nanoTime();
+                    if (report == null) continue;
+                    if (inputs != null) inputs.accept(report, arrival);
+                    var imu = Cv10KitReport.head(report);
+                    if (imu == null) continue;
+                    if (imu.deviceNs < lastTime - MAX_CAMERA_LAG_NS) {
+                        throw new IOException("定位器时钟重启，请重新开始本次定位。");
+                    }
+                    if (imu.deviceNs > lastTime) {
+                        lastTime = imu.deviceNs;
+                        imuTime.set(lastTime);
+                        imuArrival.set(arrival);
+                        imuCount.incrementAndGet();
+                        if (runtime != null) runtime.observe(lastTime, arrival);
+                        if (template != null && runtime != null) {
+                            runtime.gravity(imu.ay,-imu.ax,imu.az,
+                                    imu.gx*imu.gx + imu.gy*imu.gy + imu.gz*imu.gz);
+                            PlaneSetup.motion(imu,arrival);
+                        }
+                        if (gyro != null) gyro.imu(imu.deviceNs, imu.gx, imu.gy, imu.gz);
+                    }
+                }
+                return null;
+            });
+            try (var hands = template == null ? null : new OpticalHands(calibration.data, template)) {
+                if (hands != null) hands.runtime = runtime;
+                if (runtime != null) optical = hands;
+                if (hands != null) PlaneSetup.connect(runtime,hands,calibration.data,template);
+                return track(parameters, video, motion, imuCount, imuTime, imuArrival, gyro, ready, runtime, progress, hands);
+            } finally {
+                if (template != null) PlaneSetup.disconnect(runtime);
+                if (runtime != null) optical = null;
+                sensor.shutdownNow();
+                sensor.awaitTermination(1, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static Result track(byte[] parameters, VideoInput video, Future<?> motion,
+                                AtomicInteger imuCount, AtomicLong imuTime, AtomicLong imuArrival, GyroTrace gyro,
+                                Runnable ready, ParallaxRuntimePose runtime, Consumer<String> progress, OpticalHands hands)
+            throws IOException, InterruptedException {
+        int seconds = runtime == null ? LIVE_SECONDS : 0;
+        var pending = new ArrayBlockingQueue<Frame>(2);
+        var received = new AtomicInteger();
+        var dropped = new AtomicInteger();
+        var camera = Executors.newSingleThreadExecutor();
+        boolean cinema = runtime != null && runtime.cinema();
+        try (var odometry = cinema ? null : new StereoOdometry(parameters)) {
+            if (hands != null && odometry != null) odometry.useBackgroundOnly();
+            var capture = camera.submit(() -> {
+                video.capture(seconds, bytes -> {
+                    var buffer = ByteBuffer.wrap(bytes);
+                    var stereo = hands == null ? Cv10KitReport.trackingFrame(buffer)
+                            : Cv10KitReport.stereo(buffer, Cv10KitReport.FRAME_WIDTH, 1);
+                    if (stereo == null) return;
+                    if (stereo.frame.frameMarker != 0) {
+                        hands.submit(stereo, runtime.exposureTime(stereo.frame.deviceNs));
+                        return;
+                    }
+                    var frame = new Frame(stereo.frame.deviceNs, stereo.camera0, stereo.camera1);
+                    received.incrementAndGet();
+                    if (!pending.offer(frame)) {
+                        if (pending.poll() != null) dropped.incrementAndGet();
+                        pending.add(frame);
+                    }
+                }, timestamp -> {
+                    long imu = imuTime.get();
+                    return imu != 0 && timestamp >= imu - MAX_CAMERA_LAG_NS
+                            && timestamp <= imu + MAX_CAMERA_LEAD_NS;
+                });
+                return null;
+            });
+            try {
+                var trace = seconds == 0 ? null : new Trace(gyro);
+                long lastFrame = System.nanoTime();
+                long nextStatus = lastFrame;
+                long deadline = seconds == 0 ? Long.MAX_VALUE : lastFrame + TimeUnit.SECONDS.toNanos(seconds + 5);
+                boolean tracking = false;
+                int solved = 0, attempted = 0;
+                for (int index = 0; System.nanoTime() < deadline;) {
+                    checkInterrupted();
+                    if (motion.isDone()) checkInput(motion, "读取 IMU");
+                    Frame frame = pending.poll(100, TimeUnit.MILLISECONDS);
+                    long now = System.nanoTime();
+                    if (seconds == 0 && (now - lastFrame > STREAM_TIMEOUT_NS ||
+                            now - imuArrival.get() > STREAM_TIMEOUT_NS)) {
+                        throw new IOException("Timed out waiting for synchronized CV10 USB frames and IMU.");
+                    }
+                    if (capture.isDone()) {
+                        checkInput(capture, "实时取流");
+                        if (frame == null && pending.isEmpty()) break;
+                    }
+                    if (frame == null) continue;
+                    lastFrame = now;
+                    if (cinema) {
+                        if (progress != null && now >= nextStatus) {
+                            progress.accept("观影模式 · 视点固定，转头使用眼镜 3DoF，无需背景定位。");
+                            nextStatus = now + TimeUnit.SECONDS.toNanos(2);
+                        }
+                        continue;
+                    }
+                    if (tracking) {
+                        if (trace != null) {
+                            trace.log(odometry, frame);
+                        } else {
+                            var pose = odometry.pose(frame.left());
+                            attempted++;
+                            if (pose != null) {
+                                solved++;
+                                gyro.visual(frame.time(), pose);
+                            }
+                        }
+                    } else {
+                        consider(odometry, frame, index);
+                        if (index + 1 >= LIVE_KEYFRAME_FRAMES && odometry.landmarkCount() >= MIN_LIVE_LANDMARKS) {
+                            tracking = true;
+                            ready.run();
+                        }
+                    }
+                    long reportedAt = System.nanoTime();
+                    if (progress != null && reportedAt >= nextStatus) {
+                        boolean valid = runtime.ready(reportedAt);
+                        String state = valid ? "Parallax stereo reference is ready."
+                                : tracking ? "Parallax is waiting for a valid visual pose."
+                                : "Parallax is preparing a stereo reference.";
+                        if (hands != null) state = "空间模式 · " + state;
+                        progress.accept(state + (hands == null ? "" : "\n" + runtime.levelStatus() + "\n背景匹配 " + solved + "/" + attempted + " 帧") + " USB: " + received.get() + " · map: " + odometry.landmarkCount()
+                                + " · luma L/R: " + meanLuma(frame.left()) + "/" + meanLuma(frame.right()));
+                        nextStatus = reportedAt + TimeUnit.SECONDS.toNanos(2);
+                    }
+                    index++;
+                }
+                if (received.get() == 0) throw new IOException("没有收到长曝光双目帧。");
+                return trace == null ? null : trace.result(odometry, received.get(), dropped.get(), imuCount.get());
+            } finally {
+                capture.cancel(true);
+            }
+        } finally {
+            camera.shutdownNow();
+        }
+    }
+
+    private static int meanLuma(byte[] pixels) {
+        int total = 0;
+        for (int i = 0; i < pixels.length; i += 64) total += Byte.toUnsignedInt(pixels[i]);
+        return total / ((pixels.length + 63) / 64);
+    }
+
+    private static void checkInput(Future<?> input, String description) throws IOException, InterruptedException {
+        try {
+            input.get();
+        } catch (ExecutionException error) {
+            throw new IOException(description + "失败：" + error.getCause().getMessage(), error.getCause());
+        }
+    }
+
+    private static void initialize() throws IOException {
+        if (!OpenCVLoader.initLocal()) throw new IOException("OpenCV 未能加载。");
+        Core.setNumThreads(4);
+        Core.setRNGSeed(0);
+    }
+
+    private static void consider(StereoOdometry estimator, Frame frame, int index) {
+        if (index % 5 == 3) estimator.considerKeyframe(index, frame.left(), frame.right());
+    }
+
+    private static void ensureLandmarks(StereoOdometry estimator) throws IOException {
+        if (estimator.landmarkCount() < 8) throw new IOException("场景未提供足够的双目匹配点。");
+    }
+
+    private static void checkInterrupted() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+    }
+
+    private static final class Trace {
+        private final GyroTrace gyro;
+        private final ArrayList<Long> runtimes = new ArrayList<>();
+        private final StringBuilder csv = new StringBuilder("seconds,x_m,y_m,z_m,rx_rad,ry_rad,rz_rad,inliers,compute_ms\n");
+        private long first;
+        private int solved;
+
+        Trace(GyroTrace gyro) { this.gyro = gyro; }
+
+        void log(StereoOdometry estimator, Frame frame) {
+            if (first == 0) first = frame.time();
+            long before = System.nanoTime();
+            var pose = estimator.pose(frame.left());
+            long elapsed = System.nanoTime() - before;
+            runtimes.add(elapsed);
+            csv.append((frame.time() - first) / 1e9).append(',');
+            if (pose == null) {
+                csv.append(",,,,,,0,");
+            } else {
+                solved++;
+                gyro.visual(frame.time(), pose);
+                for (double position : pose.position()) csv.append(position).append(',');
+                for (double rotation : pose.rotation()) csv.append(rotation).append(',');
+                csv.append(pose.inliers()).append(',');
+            }
+            csv.append(elapsed / 1e6).append('\n');
+        }
+
+        Result result(StereoOdometry estimator, int received, int dropped, int imuCount) {
+            Collections.sort(runtimes);
+            var propagated = gyro.result();
+            return new Result(received, dropped, runtimes.size(), solved, estimator.keyframe(),
+                    estimator.landmarkCount(), imuCount, percentile(0.5), percentile(0.95), csv.toString(),
+                    propagated.samples(), propagated.compared(), propagated.gyroP95(), propagated.holdP95(),
+                    propagated.csv(), propagated.comparisons());
+        }
+
+        private double percentile(double p) {
+            if (runtimes.isEmpty()) return 0;
+            return runtimes.get((int) Math.ceil(p * runtimes.size()) - 1) / 1e6;
+        }
+    }
+
+    @FunctionalInterface
+    private interface ImuReader {
+        void read(long time, float gx, float gy, float gz);
+    }
+
+    private static final class Recording implements AutoCloseable {
+        private final DataInputStream input;
+        private final byte[] parameters = new byte[PARAMETER_BYTES];
+
+        Recording(Path path) throws IOException {
+            input = new DataInputStream(new BufferedInputStream(Files.newInputStream(path)));
+            try {
+                if (input.readInt() != PXL1) throw new IOException("无法识别 PXL1 回放文件。");
+                input.readFully(parameters);
+            } catch (IOException failure) {
+                input.close();
+                throw failure;
+            }
+        }
+
+        Frame read() throws IOException { return read(null); }
+
+        Frame read(ImuReader motion) throws IOException {
+            for (int kind; (kind = input.read()) != -1;) {
+                if (kind == 1) {
+                    if (motion == null) {
+                        if (input.skipBytes(32) != 32) throw new EOFException("IMU 记录不完整。");
+                    } else {
+                        long timestamp = input.readLong();
+                        if (input.skipBytes(12) != 12) throw new EOFException("IMU 加速度记录不完整。");
+                        motion.read(timestamp, input.readFloat(), input.readFloat(), input.readFloat());
+                    }
+                } else if (kind == 2) {
+                    long timestamp = input.readLong();
+                    input.readInt();
+                    input.readUnsignedShort();
+                    byte[] left = new byte[IMAGE_BYTES];
+                    byte[] right = new byte[IMAGE_BYTES];
+                    input.readFully(left);
+                    input.readFully(right);
+                    return new Frame(timestamp, left, right);
+                } else {
+                    throw new IOException("PXL1 中有未知的数据类型：" + kind);
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public void close() throws IOException { input.close(); }
+    }
+}

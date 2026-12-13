@@ -21,9 +21,6 @@ final class Cv10KitCamera implements AutoCloseable {
     interface Frames {
         void onImage(Image image);
         void onFailure(String message);
-
-        /** Decoded stereo frames (raw-UVC/V4L2 paths); Camera2 callers decode in onImage. */
-        default void onStereo(Cv10KitReport.StereoFrame frame) {}
     }
 
     private static final Size SIZE = new Size(Cv10KitReport.FRAME_WIDTH, Cv10KitReport.FRAME_HEIGHT);

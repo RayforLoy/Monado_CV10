@@ -55,13 +55,8 @@ final class Cv10KitSlamParameters {
 
     private static void putCamera(ByteBuffer parameters, int start, Cv10KitCalibration.CameraCalibration camera)
             throws IOException {
-        // Stock firmware emits distortionMode=2 for both locator cameras (verified by
-        // dumping the 990-byte Windows-dialect locator calibration: needUndistortion=2,
-        // distortionMode=2, unit tbc quaternion). The original `> 1` cap rejected this
-        // valid calibration. This routine copies distortionMode and the distortion[]
-        // coefficients verbatim with no model-specific interpretation, so allowing mode 2
-        // just forwards the stock values to the stock SLAM module, which produced them.
-        if (camera.distortionMode > 2 || quaternionNormSquared(camera.tbc) == 0) {
+        if (camera.distortionMode > 2 || camera.undistortionMode > 2
+                || quaternionNormSquared(camera.tbc) == 0) {
             throw new IOException("Unsupported SLAM camera model");
         }
         parameters.putInt(start, camera.id);
@@ -77,7 +72,8 @@ final class Cv10KitSlamParameters {
             parameters.putDouble(start + 0x18 + i * 8, camera.autofocusCompensation[i]);
             parameters.putDouble(start + 0x40 + i * 8, camera.intrinsics[i]);
         }
-        parameters.putInt(start + 0x60, camera.needsUndistortion ? 1 : 0);
+        // The CV10 model-2 calibration passes both enum values to the stock SLAM library.
+        parameters.putInt(start + 0x60, camera.undistortionMode);
         parameters.putInt(start + 0x64, camera.distortionMode);
         for (int i = 0; i < DISTORTION_ORDER.length; i++) {
             parameters.putDouble(start + 0x68 + i * 8, camera.distortion[DISTORTION_ORDER[i]]);

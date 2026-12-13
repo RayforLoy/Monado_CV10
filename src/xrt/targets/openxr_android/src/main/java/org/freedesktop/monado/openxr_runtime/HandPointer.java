@@ -6,7 +6,7 @@ import org.freedesktop.monado.openxr_runtime.GyroPose.Rotation;
 final class HandPointer {
     record Sample(Rotation orientation, int epoch) {}
     private final double lateral;
-    private Rotation sensor, neutral;
+    private Rotation sensor, neutral, displayed;
     private long last, heldSince;
     private int epoch;
     private double bx, by, bz, still;
@@ -66,7 +66,16 @@ final class HandPointer {
             center(ax / g, ay / g, az / g);
             centered = true;
         }
-        return new Sample(sensor.multiply(neutral.inverse()).normalized(), epoch);
+        Rotation relative = sensor.multiply(neutral.inverse()).normalized();
+        // Filter only the displayed ray. Keep integration, bias and recenter independent.
+        if (displayed != null && speed2 < .25 * .25) {
+            double motion = Math.min(1, displayed.errorDegrees(relative) / .45);
+            double weight = 1 - Math.exp(-dt / .052) * (1 - motion * motion);
+            displayed = displayed.interpolate(relative, weight);
+        } else {
+            displayed = relative;
+        }
+        return new Sample(displayed, epoch);
     }
 
     private void center(double x, double y, double z) {
@@ -82,6 +91,7 @@ final class HandPointer {
         neutral = Rotation.fromBasis(new double[] {
                 a, b, c, 0, x, y, z, 0, b*z-c*y, c*x-a*z, a*y-b*x, 0}).normalized();
         sensor = neutral;
+        displayed = null;
         epoch = (epoch + 1) & 0xffff;
     }
 }

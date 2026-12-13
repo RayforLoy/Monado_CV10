@@ -146,8 +146,6 @@ final class Cv10KitSlam implements AutoCloseable {
 
     void push(Cv10KitReport.StereoFrame stereo) throws IOException {
         Cv10KitReport.Frame frame = stereo.frame;
-        // Marker=1 frames are 121us near-black sub-exposures; SLAM expects long-exposure frames only.
-        if (frame.frameMarker == 1) return;
         check("Y8 stereo", nativeStereo(session, frame.deviceNs, (int) frame.frameNumber, frame.exposureUs,
                 frame.frameMarker == 0, stereo.camera0, stereo.camera1));
     }
@@ -189,18 +187,7 @@ final class Cv10KitSlam implements AutoCloseable {
     public void close() throws IOException {
         long active = session;
         session = 0;
-        if (active != 0) {
-            // The module's deinit can block joining its internal threads after
-            // divergence/disconnect; never let it wedge the tracking thread.
-            Thread closer = new Thread(() -> nativeClose(active), "CV10 SLAM close");
-            closer.setDaemon(true);
-            closer.start();
-            try {
-                closer.join(2000);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
+        if (active != 0) check("SLAM stop/deinit", nativeClose(active));
     }
 
     private static native long nativeOpen(String library, byte[] parameters) throws IOException;
