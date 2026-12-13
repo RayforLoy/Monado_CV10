@@ -8,7 +8,10 @@ import org.freedesktop.monado.openxr_runtime.StereoHands.Vec;
 
 /** Newest-frame-only processing keeps USB and the head tracker independent of LED fitting. */
 final class OpticalHands implements AutoCloseable {
-    private static final long MAX_AGE = 130_000_000L;
+    // Matches the native report freshness window (250 ms): on this host the
+    // optical solve plus transport regularly exceeds 130 ms, which starved
+    // the ring stream and left models following rotation only.
+    private static final long MAX_AGE = 250_000_000L;
     record Position(long ns, Vec ring, int camera0, int camera1) {}
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
