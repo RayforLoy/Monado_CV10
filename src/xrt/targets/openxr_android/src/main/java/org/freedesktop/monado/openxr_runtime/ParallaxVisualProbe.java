@@ -25,6 +25,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import java.util.function.LongPredicate;
@@ -104,19 +105,19 @@ public final class ParallaxVisualProbe {
     public static Result live(UsbManager usb, UsbDevice device, VideoInput video,
                               Runnable ready)
             throws IOException, InterruptedException {
-        return live(usb, device, video, ready, null, null, null, null, null);
+        return live(usb, device, video, ready, null, null, null, null, null, false);
     }
 
     static void runRuntime(UsbManager usb, UsbDevice device, VideoInput video, Consumer<String> progress,
                            ParallaxRuntimePose runtime, ObjLongConsumer<byte[]> inputs, byte[] template,
-                           Context context)
+                           Context context, boolean useOriginalHands)
             throws IOException, InterruptedException {
-        live(usb, device, video, () -> {}, runtime, progress, inputs, template, context);
+        live(usb, device, video, () -> {}, runtime, progress, inputs, template, context, useOriginalHands);
     }
 
     private static Result live(UsbManager usb, UsbDevice device, VideoInput video, Runnable ready,
                                ParallaxRuntimePose runtime, Consumer<String> progress, ObjLongConsumer<byte[]> inputs, byte[] template,
-                               Context context)
+                               Context context, boolean useOriginalHands)
             throws IOException, InterruptedException {
         boolean cinema = runtime != null && runtime.cinema();
         if (!cinema) initialize();
@@ -125,6 +126,19 @@ public final class ParallaxVisualProbe {
             if (calibration == null) throw new IOException("读不到定位器标定。");
             byte[] parameters = cinema ? null : Cv10KitSlamParameters.encode(Cv10KitCalibration.locatorCameras(calibration.data),
                     Cv10KitCalibration.locatorImu(calibration.data));
+            byte[] handParameters = null;
+            if (useOriginalHands) {
+                if (context == null || template == null || parameters == null) {
+                    throw new IOException("The original HandSDK needs the kit calibration and USB stereo mode.");
+                }
+                var leftData = Cv10KitCalibration.read(hid, Cv10KitCalibration.Component.LEFT);
+                var rightData = Cv10KitCalibration.read(hid, Cv10KitCalibration.Component.RIGHT);
+                if (leftData == null || rightData == null) throw new IOException("Hand controller calibration is unavailable.");
+                handParameters = Cv10KitHandParameters.encode(template, parameters,
+                        Cv10KitCalibration.locatorCameras(calibration.data)[0],
+                        Cv10KitCalibration.locatorImu(calibration.data),
+                        Cv10KitCalibration.hand(leftData.data), Cv10KitCalibration.hand(rightData.data));
+            }
             // Native SLAM probe: feed the same IMU + long-exposure frames to the
             // stock arm64 module and log whether it yields poses on this host.
             final LinkedBlockingQueue<Object> slamQueue = context != null && !cinema
@@ -135,6 +149,7 @@ public final class ParallaxVisualProbe {
                 slamThread = new Thread(() -> runSlamProbe(context, slamParams, slamQueue, runtime), "CV10 native SLAM");
                 slamThread.start();
             }
+            final Cv10KitHands handsSdk = useOriginalHands ? new Cv10KitHands(context, handParameters) : null;
             var imuCount = new AtomicInteger();
             var imuTime = new AtomicLong();
             var gyro = cinema ? null : new GyroTrace(parameters, runtime == null ? null : runtime::publish);
@@ -147,6 +162,12 @@ public final class ParallaxVisualProbe {
                     long arrival = System.nanoTime();
                     if (report == null) continue;
                     if (inputs != null) inputs.accept(report, arrival);
+                    if (handsSdk != null) {
+                        Cv10KitReport.Hand leftHand = Cv10KitReport.hand(report, false);
+                        Cv10KitReport.Hand rightHand = Cv10KitReport.hand(report, true);
+                        if (leftHand != null) handsSdk.push(leftHand, false);
+                        if (rightHand != null) handsSdk.push(rightHand, true);
+                    }
                     var imu = Cv10KitReport.head(report);
                     if (imu == null) continue;
                     if (imu.deviceNs < lastTime - MAX_CAMERA_LAG_NS) {
@@ -169,11 +190,13 @@ public final class ParallaxVisualProbe {
                 }
                 return null;
             });
-            try (var hands = template == null ? null : new OpticalHands(calibration.data, template)) {
+            try (handsSdk;
+                 var hands = template == null || useOriginalHands ? null : new OpticalHands(calibration.data, template)) {
                 if (hands != null) hands.runtime = runtime;
                 if (runtime != null) optical = hands;
                 if (hands != null) PlaneSetup.connect(runtime,hands,calibration.data,template);
-                return track(parameters, video, motion, imuCount, imuTime, imuArrival, gyro, ready, runtime, progress, hands, slamQueue);
+                return track(parameters, video, motion, imuCount, imuTime, imuArrival, gyro, ready, runtime, progress,
+                        hands, handsSdk, slamQueue);
             } finally {
                 if (template != null) PlaneSetup.disconnect(runtime);
                 if (runtime != null) optical = null;
@@ -190,22 +213,47 @@ public final class ParallaxVisualProbe {
     private static Result track(byte[] parameters, VideoInput video, Future<?> motion,
                                 AtomicInteger imuCount, AtomicLong imuTime, AtomicLong imuArrival, GyroTrace gyro,
                                 Runnable ready, ParallaxRuntimePose runtime, Consumer<String> progress, OpticalHands hands,
+                                Cv10KitHands handsSdk,
                                 LinkedBlockingQueue<Object> slamQueue)
             throws IOException, InterruptedException {
         int seconds = runtime == null ? LIVE_SECONDS : 0;
         var pending = new ArrayBlockingQueue<Frame>(2);
         var received = new AtomicInteger();
         var dropped = new AtomicInteger();
+        var handSdkError = new AtomicReference<String>();
         var camera = Executors.newSingleThreadExecutor();
         boolean cinema = runtime != null && runtime.cinema();
         try (var odometry = cinema ? null : new StereoOdometry(parameters)) {
-            if (hands != null && odometry != null) odometry.useBackgroundOnly();
+            if ((hands != null || handsSdk != null) && odometry != null) odometry.useBackgroundOnly();
+            final Cv10KitReport.StereoFrame[] pendingHandFrame = {null};
+            final long[] handFrameTime = {0};
+            final java.nio.ByteBuffer handOutput = handsSdk == null ? null
+                    : java.nio.ByteBuffer.allocate(2 * Cv10KitReport.HAND_POSE_BYTES)
+                            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
             var capture = camera.submit(() -> {
                 video.capture(seconds, bytes -> {
                     var buffer = ByteBuffer.wrap(bytes);
-                    var stereo = hands == null ? Cv10KitReport.trackingFrame(buffer)
+                    var stereo = hands == null && handsSdk == null ? Cv10KitReport.trackingFrame(buffer)
                             : Cv10KitReport.stereo(buffer, Cv10KitReport.FRAME_WIDTH, 1);
                     if (stereo == null) return;
+                    if (handsSdk != null) {
+                        try {
+                            // The original HandSDK consumes both exposure types. Delay one frame
+                            // so the shared native SLAM session can answer the image timestamp.
+                            if (pendingHandFrame[0] != null && handsSdk.push(pendingHandFrame[0])) {
+                                handFrameTime[0] = pendingHandFrame[0].frame.deviceNs;
+                                pendingHandFrame[0] = null;
+                            }
+                            if (handFrameTime[0] != 0) {
+                                long offset = imuTime.get() == 0 ? 0 : imuArrival.get() - imuTime.get();
+                                if (Cv10KitTrackingService.readHandFrame(handsSdk, handOutput,
+                                        handFrameTime[0], offset)) handFrameTime[0] = 0;
+                            }
+                            pendingHandFrame[0] = stereo;
+                        } catch (IOException failure) {
+                            handSdkError.compareAndSet(null, failure.getMessage());
+                        }
+                    }
                     if (stereo.frame.frameMarker != 0) {
                         // Stamp hand frames by host receipt time, not mapped
                         // exposure time: under load the widened sync window
@@ -213,7 +261,9 @@ public final class ParallaxVisualProbe {
                         // optical 250ms freshness gate then silently drops.
                         // The single-threaded optical worker processes in
                         // arrival order, so receipt times stay monotonic.
-                        hands.submit(stereo, System.nanoTime());
+                        if (hands != null) {
+                            hands.submit(stereo, System.nanoTime());
+                        }
                         return;
                     }
                     if (slamQueue != null && !slamQueue.offer(stereo)) { slamQueue.poll(); slamQueue.offer(stereo); }
@@ -239,6 +289,8 @@ public final class ParallaxVisualProbe {
                 int solved = 0, attempted = 0;
                 for (int index = 0; System.nanoTime() < deadline;) {
                     checkInterrupted();
+                    String handsError = handSdkError.get();
+                    if (handsError != null) throw new IOException("OEM HandSDK failed: " + handsError);
                     if (motion.isDone()) checkInput(motion, "读取 IMU");
                     Frame frame = pending.poll(100, TimeUnit.MILLISECONDS);
                     long now = System.nanoTime();

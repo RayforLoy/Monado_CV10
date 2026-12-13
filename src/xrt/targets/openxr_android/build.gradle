@@ -167,9 +167,10 @@ def getVersionString = { ->
 // This has potential compatibility issues and should only be used if you're consuming another
 // library that exposes a C++ interface.
 project.ext.stl = "c++_static"
-if (project.hasProperty("sharedStl") && project.getProperty("sharedStl")) {
+def cv10SnpeSdk = project.findProperty('cv10SnpeSdk')
+if ((project.hasProperty("sharedStl") && project.getProperty("sharedStl")) || cv10SnpeSdk) {
     project.ext.stl = "c++_shared"
-    println "Using SHARED C++ standard library"
+    println "Using SHARED C++ standard library for CV10 HiAI/SNPE compatibility"
 }
 
 def cv10ApplicationId = 'org.cv10.monado'
@@ -183,6 +184,7 @@ if (cv10KitSdkAssets) {
                           'libhiai_ir.so', 'libhiai.so', 'libhcl.so', 'libhiai_hcl_model_runtime.so', 'libVR6Dof.so', 'libcpucl.so',
                           'blob_detector.tflite']
         .collect { "cv10-kit-sdk/${it}".toString() }
+    if (cv10SnpeSdk) requiredAssets.add('cv10-kit-sdk/SDmmm1_fp16_480_640_htp.dlc')
     def missingAssets = requiredAssets.findAll { !new File(sdkAssets, it).isFile() }
     if (missingAssets) {
         throw new GradleException("Incomplete CV10 kit assets: ${missingAssets.join(', ')}")
@@ -238,6 +240,10 @@ android {
                     "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (project.findProperty('cv10KitControllerModelDir') ?
                         rootProject.file(project.property('cv10KitControllerModelDir')).absolutePath.replace('\\', '/') : '')
 
+                if (cv10SnpeSdk) {
+                    cmake.arguments "-DCV10_SNPE_SDK_ROOT=${rootProject.file(cv10SnpeSdk).absolutePath.replace('\\', '/')}"
+                }
+
             }
             if (project.pythonBinary != null) {
                 println "Path to Python 3 explicitly specified: ${project.pythonBinary}"
@@ -280,6 +286,7 @@ android {
         flavor.applicationIdSuffix '.in_process'
         flavor.externalNativeBuild.cmake.arguments += "-DXRT_FEATURE_SERVICE=OFF"
         flavor.externalNativeBuild.cmake.targets "openxr_monado", "cv10-kit-slam", "cv10-kit-uvc"
+        if (cv10SnpeSdk) flavor.externalNativeBuild.cmake.targets "cv10-hiai-compat"
         flavor.buildConfigField "boolean", "inProcess", "true"
         flavor.manifestPlaceholders += [cv10PocketXrEnabled: 'false']
         flavor.resValue "string", "app_name", appName
@@ -295,6 +302,7 @@ android {
             "-DXRT_ANDROID_PACKAGE=${cv10ApplicationId}${packageSuffix}",
         ]
         flavor.externalNativeBuild.cmake.targets "openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam", "cv10-kit-uvc"
+        if (cv10SnpeSdk) flavor.externalNativeBuild.cmake.targets "cv10-hiai-compat"
         flavor.buildConfigField "boolean", "inProcess", "false"
         flavor.manifestPlaceholders += [cv10PocketXrEnabled: cv10PocketXrLegacyPreview.toString()]
         flavor.resValue "string", "app_name", "Monado CV10"

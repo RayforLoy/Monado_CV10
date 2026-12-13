@@ -379,7 +379,8 @@ public final class Cv10KitActivity extends Activity {
             try {
                 startForegroundService(new Intent(this, Cv10KitTrackingService.class)
                         .putExtra(UsbManager.EXTRA_DEVICE, device)
-                        .putExtra(Cv10KitTrackingService.EXTRA_OPTICAL, useOptical && operation == HidAction.OPENXR)
+                        .putExtra(Cv10KitTrackingService.EXTRA_OPTICAL,
+                                operation == HidAction.OPENXR_KIT || useOptical && operation == HidAction.OPENXR)
                         .putExtra(Cv10KitTrackingService.EXTRA_CINEMA, cinema && operation == HidAction.OPENXR)
                         .putExtra(Cv10KitTrackingService.EXTRA_HANDS, operation == HidAction.OPENXR_KIT));
                 hidStatus.setText("");

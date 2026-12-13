@@ -23,6 +23,8 @@ final class Cv10KitHands implements AutoCloseable {
     private static final String CONFIG = "hand-config.bin";
     private static final String CONFIG_HASH = "75de7b935b0ac46b9cd32542aaaf62df806ef129b3146356cce11617ae8bdec3";
     private static final String MODEL = "SDmmm1_fp16_480_640.om";
+    private static final String SNPE_MODEL = "SDmmm1_fp16_480_640_htp.dlc";
+    private static final String SNPE_MODEL_HASH = "c344998e4b40f4c49fe933303c243fb04cc1ec340a89222c0119870924088175";
     private static final long APK_LIMIT = 512L * 1024 * 1024;
     private static final String[][] ASSETS = {
         {"libc++_shared.so", "d5d0588bbc3c1c8f25b890ba6a97694dc8fe3d4dce7fbc5204107c1342034282"},
@@ -39,12 +41,15 @@ final class Cv10KitHands implements AutoCloseable {
     private static File directory(Context context) { return new File(context.getFilesDir(), "cv10-6dof-hand-sdk"); }
 
     static boolean configured(Context context) {
-        File folder = directory(context);
-        if (!Cv10KitAssets.available(context, new File(folder, CONFIG))) return false;
-        for (String[] asset : ASSETS) {
-            if (!Cv10KitAssets.available(context, new File(folder, asset[0]))) return false;
+        if (context == null || !new File(context.getApplicationInfo().nativeLibraryDir, "libhiai.so").isFile()) return false;
+        try {
+            require(context, CONFIG, CONFIG_HASH);
+            for (String[] asset : ASSETS) require(context, asset[0], asset[1]);
+            require(context, SNPE_MODEL, SNPE_MODEL_HASH);
+            return true;
+        } catch (IOException failure) {
+            return false;
         }
-        return true;
     }
 
     static void importSdk(Context context, Uri source) throws IOException {
@@ -137,10 +142,14 @@ final class Cv10KitHands implements AutoCloseable {
         }
         File folder = directory(context);
         for (String[] asset : ASSETS) require(context, asset[0], asset[1]);
+        File snpeModel = require(context, SNPE_MODEL, SNPE_MODEL_HASH);
         if (parameters.length != Cv10KitHandParameters.SIZE) throw new IOException("Hand configuration must be 7224 bytes.");
         try {
             System.loadLibrary("cv10-kit-slam");
-            session = nativeOpen(folder.getAbsolutePath(), new File(folder, MODEL).getAbsolutePath(), parameters);
+            File compat = new File(context.getApplicationInfo().nativeLibraryDir, "libhiai.so");
+            if (!compat.isFile()) throw new IOException("The SNPE HiAI compatibility library is missing from this build.");
+            session = nativeOpen(folder.getAbsolutePath(), new File(folder, MODEL).getAbsolutePath(),
+                    snpeModel.getAbsolutePath(), compat.getAbsolutePath(), parameters);
         } catch (UnsatisfiedLinkError failure) {
             throw new IOException(failure.getMessage(), failure);
         }
@@ -201,7 +210,8 @@ final class Cv10KitHands implements AutoCloseable {
         if (handle != 0) check("Hand tracking stop/deinit", nativeClose(handle));
     }
 
-    private static native long nativeOpen(String directory, String model, byte[] parameters) throws IOException;
+    private static native long nativeOpen(String directory, String model, String snpeModel, String compatLibrary,
+            byte[] parameters) throws IOException;
     private static native int nativeImu(long session, boolean right, long ns, float ax, float ay, float az,
             float gx, float gy, float gz);
     private static native int nativeStereo(long session, long ns, int frame, int exposureUs, boolean aFrame,

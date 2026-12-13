@@ -507,9 +507,9 @@ struct AndroidSession : Session {
 };
 
 struct AndroidHands : HandSession {
-	static constexpr const char *names[] = {"libc++_shared.so", "libhiai_ir.so", "libhiai.so", "libhcl.so",
-	                                      "libhiai_hcl_model_runtime.so", "libVR6Dof.so"};
+	static constexpr const char *names[] = {"libhiai_ir.so", "libhcl.so", "libhiai_hcl_model_runtime.so", "libVR6Dof.so"};
 	std::array<void *, std::size(names)> libraries{};
+	void *hiai_compat = nullptr;
 	std::vector<HandPose> output;
 
 	~AndroidHands()
@@ -518,6 +518,7 @@ struct AndroidHands : HandSession {
 		for (auto library = libraries.rbegin(); library != libraries.rend(); ++library) {
 			if (*library) dlclose(*library);
 		}
+		if (hiai_compat) dlclose(hiai_compat);
 	}
 };
 
@@ -636,10 +637,12 @@ CV10_JNI(nativeClose)(JNIEnv *, jclass, jlong handle)
 #define CV10_HAND_JNI(name) Java_org_freedesktop_monado_openxr_1runtime_Cv10KitHands_##name
 
 extern "C" JNIEXPORT jlong JNICALL
-CV10_HAND_JNI(nativeOpen)(JNIEnv *env, jclass, jstring directory, jstring model, jbyteArray parameters)
+CV10_HAND_JNI(nativeOpen)(JNIEnv *env, jclass, jstring directory, jstring model, jstring dlc, jstring compat,
+							 jbyteArray parameters)
 {
 	std::lock_guard<std::mutex> lock(session_lock);
-	if (active_hands || !directory || !model || !parameters || env->GetArrayLength(parameters) != hand_parameter_size) {
+	if (active_hands || !directory || !model || !dlc || !compat || !parameters ||
+	    env->GetArrayLength(parameters) != hand_parameter_size) {
 		throw_failure(env, active_hands ? "Hand tracking is already open" : "Invalid hand tracking configuration");
 		return 0;
 	}
@@ -650,6 +653,32 @@ CV10_HAND_JNI(nativeOpen)(JNIEnv *env, jclass, jstring directory, jstring model,
 	}
 	env->GetByteArrayRegion(parameters, 0, hand_parameter_size, reinterpret_cast<jbyte *>(hands->parameters.data()));
 	if (env->ExceptionCheck()) return 0;
+	const char *compat_path = env->GetStringUTFChars(compat, nullptr);
+	const char *dlc_path = env->GetStringUTFChars(dlc, nullptr);
+	if (!compat_path || !dlc_path) {
+		if (compat_path) env->ReleaseStringUTFChars(compat, compat_path);
+		if (dlc_path) env->ReleaseStringUTFChars(dlc, dlc_path);
+		return 0;
+	}
+	hands->hiai_compat = dlopen(compat_path, RTLD_NOW | RTLD_GLOBAL);
+	if (!hands->hiai_compat) {
+		throw_failure(env, dlerror());
+		env->ReleaseStringUTFChars(compat, compat_path);
+		env->ReleaseStringUTFChars(dlc, dlc_path);
+		return 0;
+	}
+	auto set_dlc_path = reinterpret_cast<void (*)(const char *, const char *)>(
+	    dlsym(hands->hiai_compat, "cv10_hiai_compat_set_dlc_path"));
+	if (!set_dlc_path) {
+		const char *failure = dlerror();
+		throw_failure(env, failure ? failure : "SNPE HiAI adapter is missing its model-path entry point");
+		env->ReleaseStringUTFChars(compat, compat_path);
+		env->ReleaseStringUTFChars(dlc, dlc_path);
+		return 0;
+	}
+	set_dlc_path(dlc_path, compat_path);
+	env->ReleaseStringUTFChars(compat, compat_path);
+	env->ReleaseStringUTFChars(dlc, dlc_path);
 	const char *root = env->GetStringUTFChars(directory, nullptr);
 	if (!root) return 0;
 	for (size_t i = 0; i < hands->libraries.size(); ++i) {
