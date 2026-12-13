@@ -318,13 +318,11 @@ public final class ParallaxVisualProbe {
                         var hmd = pose.toHmd();
                         if (hmd != null) {
                             slamPose = hmd;
-                            // Timestamp by the pose's own exposure time (host-mapped),
-                            // not receipt time, so display prediction compensates
-                            // the solve latency instead of adding to it.
-                            long exposed = runtime != null
-                                    ? runtime.exposureTime((long) (pose.deviceSeconds * 1e9)) : 0;
-                            long now = System.nanoTime();
-                            slamPoseNs = exposed > 0 && exposed <= now ? exposed : now;
+                            // Receipt timestamp: pose.deviceSeconds uses the SLAM
+                            // module's own clock domain, not the locator device
+                            // clock, so host-mapping it misplaces samples in time
+                            // and the freshness gate drops them (back to 3DoF).
+                            slamPoseNs = System.nanoTime();
                         }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
