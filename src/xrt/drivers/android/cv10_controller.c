@@ -880,6 +880,10 @@ controller_update_inputs(struct xrt_device *xdev)
 	return XRT_SUCCESS;
 }
 
+static void
+kit_apply_component(const struct xrt_pose *device, bool right, float x, float y, float z, float pitch,
+                    struct xrt_pose *out);
+
 // Keep IMU aiming independent of optical acquisition and loss.
 static void
 place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_relation *out)
@@ -912,6 +916,17 @@ place_kit_pointer(struct cv10_controller *d, int64_t at_ns, struct xrt_space_rel
 	                      (head.relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT);
 	int64_t previous_ring_ns = d->ring_ns;
 	resolve_ring_locked(d);
+	if (d->ring_ns != previous_ring_ns && d->ring_ns) {
+		// Runtime baseline: the optical fit reports the LED-ring origin, while the
+		// wrist estimate below is already in the grip frame. Convert the ring
+		// target with the official openxr_grip component so the blend does not
+		// swing between two frames (visible as height offset plus flicker).
+		struct xrt_pose ring_pose = {.position = d->ring_position, .orientation = out->pose.orientation};
+		struct xrt_pose grip_pose;
+		kit_apply_component(&ring_pose, d->right, 0.007f, -0.00182941f, 0.1019482f, 0.3595380f,
+		                    &grip_pose);
+		d->ring_position = grip_pose.position;
+	}
 	// Tracking expires at 130 ms. Hold the last grip for 50 ms more before easing to the wrist.
 	const int64_t now = os_monotonic_get_ns();
 	const int64_t age = now - d->ring_ns;
