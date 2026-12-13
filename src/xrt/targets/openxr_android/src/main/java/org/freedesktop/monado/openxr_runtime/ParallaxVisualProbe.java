@@ -302,6 +302,7 @@ public final class ParallaxVisualProbe {
         Cv10KitReport.HmdPose prevHmd = null;
         long prevReceiptNs = 0;
         long lastPublishNs = 0;
+        long lastDiagNs = 0;
         float[] linVel = {0, 0, 0}, angVel = {0, 0, 0};
         // Fresh session: never reuse a pose (or velocity) from a prior run.
         slamPose = null;
@@ -385,6 +386,13 @@ public final class ParallaxVisualProbe {
                     // Receipt minus a conservative part of the solve latency;
                     // native prediction extrapolates from here.
                     slamPoseNs = nowNs - 30_000_000L;
+                }
+                long diagNow = System.nanoTime();
+                if (diagNow - lastDiagNs > 5_000_000_000L) {
+                    lastDiagNs = diagNow;
+                    var p = slamPose;
+                    Log.i("Cv10KitSlamProbe", "diag frames=" + frames + " poses=" + poses + " queue=" + queue.size()
+                            + (p == null ? " nopose" : String.format(" xyz=%.3f,%.3f,%.3f", p.x, p.y, p.z)));
                 }
                 if (frameItem && poses % 600 == 1) {
                     var p = slamPose;
