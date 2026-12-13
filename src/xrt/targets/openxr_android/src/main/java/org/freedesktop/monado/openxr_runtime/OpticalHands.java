@@ -94,7 +94,12 @@ final class OpticalHands implements AutoCloseable {
                 boolean strong = fit.count() >= 7 && fit.rms() <= 1.2;
                 boolean nearby = last != null && ns - last.ns <= 220_000_000L &&
                         ring.minus(last.ring).length() < .04 && fit.count() >= 5 && fit.rms() <= 1.5;
-                if (!strong && !nearby) { rejWeak++; return; }
+                // Moderate fits (the old nearby thresholds) may also stand
+                // alone: on this host reacquisitions after >250ms gaps are
+                // usually moderate, and rejecting them left controllers
+                // estimated (rotation-only) for seconds at a time.
+                boolean moderate = fit.count() >= 5 && fit.rms() <= 1.5;
+                if (!strong && !nearby && !moderate) { rejWeak++; return; }
             }
             Position prior = latest;
             if (prior != null && ns - prior.ns <= 220_000_000L) {
