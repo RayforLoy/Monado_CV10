@@ -301,6 +301,7 @@ public final class ParallaxVisualProbe {
         long frames = 0, poses = 0;
         Cv10KitReport.HmdPose prevHmd = null;
         long prevReceiptNs = 0;
+        long lastPublishNs = 0;
         float[] linVel = {0, 0, 0}, angVel = {0, 0, 0};
         // Fresh session: never reuse a pose (or velocity) from a prior run.
         slamPose = null;
@@ -328,10 +329,12 @@ public final class ParallaxVisualProbe {
                     }
                     frames++;
                 }
-                // Read only after a stereo push (the known-good cadence).
-                // Reading on the ~900Hz IMU flood starved stereo pushes
-                // and intermittently stalled the feed entirely.
-                if (!frameItem) continue;
+                // Read on IMU cadence (throttled to 8ms): the module
+                // predicts between stereo frames from IMU, keeping the
+                // native history fresh at display rate. Stereo pushes
+                // are not starved because reads are capped at 125/s.
+                if (item == null || System.nanoTime() - lastPublishNs < 8_000_000L) continue;
+                lastPublishNs = System.nanoTime();
                 var pose = slam.readPose(poseBuffer);
                 if (pose == null) {
                     if (frameItem && frames % 300 == 0) {
