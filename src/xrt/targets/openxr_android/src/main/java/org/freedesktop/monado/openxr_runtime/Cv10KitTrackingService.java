@@ -359,7 +359,7 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                         report -> status = report, visual, (report, arrival) -> {
                             leftInput = handInput(report, false, arrival, leftInput, left);
                             rightInput = handInput(report, true, arrival, rightInput, right);
-                        }, optical ? ledTemplate() : null);
+                        }, optical ? ledTemplate() : null, this);
                 return;
             }
             runHuaweiTracking(job, usb, device, useHands);

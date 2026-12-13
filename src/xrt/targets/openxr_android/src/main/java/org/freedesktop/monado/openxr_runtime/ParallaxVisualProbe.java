@@ -1,7 +1,9 @@
 package org.freedesktop.monado.openxr_runtime;
 
+import android.content.Context;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
+import android.util.Log;
 
 import org.opencv.android.OpenCVLoader;
 import org.opencv.core.Core;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -96,13 +99,15 @@ public final class ParallaxVisualProbe {
     }
 
     static void runRuntime(UsbManager usb, UsbDevice device, VideoInput video, Consumer<String> progress,
-                           ParallaxRuntimePose runtime, ObjLongConsumer<byte[]> inputs, byte[] template)
+                           ParallaxRuntimePose runtime, ObjLongConsumer<byte[]> inputs, byte[] template,
+                           Context context)
             throws IOException, InterruptedException {
-        live(usb, device, video, () -> {}, runtime, progress, inputs, template);
+        live(usb, device, video, () -> {}, runtime, progress, inputs, template, context);
     }
 
     private static Result live(UsbManager usb, UsbDevice device, VideoInput video, Runnable ready,
-                               ParallaxRuntimePose runtime, Consumer<String> progress, ObjLongConsumer<byte[]> inputs, byte[] template)
+                               ParallaxRuntimePose runtime, Consumer<String> progress, ObjLongConsumer<byte[]> inputs, byte[] template,
+                               Context context)
             throws IOException, InterruptedException {
         boolean cinema = runtime != null && runtime.cinema();
         if (!cinema) initialize();
@@ -111,6 +116,16 @@ public final class ParallaxVisualProbe {
             if (calibration == null) throw new IOException("读不到定位器标定。");
             byte[] parameters = cinema ? null : Cv10KitSlamParameters.encode(Cv10KitCalibration.locatorCameras(calibration.data),
                     Cv10KitCalibration.locatorImu(calibration.data));
+            // Native SLAM probe: feed the same IMU + long-exposure frames to the
+            // stock arm64 module and log whether it yields poses on this host.
+            final LinkedBlockingQueue<Object> slamQueue = context != null && !cinema
+                    ? new LinkedBlockingQueue<>(128) : null;
+            Thread slamThread = null;
+            if (slamQueue != null) {
+                byte[] slamParams = parameters;
+                slamThread = new Thread(() -> runSlamProbe(context, slamParams, slamQueue), "CV10 native SLAM");
+                slamThread.start();
+            }
             var imuCount = new AtomicInteger();
             var imuTime = new AtomicLong();
             var gyro = cinema ? null : new GyroTrace(parameters, runtime == null ? null : runtime::publish);
@@ -140,6 +155,7 @@ public final class ParallaxVisualProbe {
                             PlaneSetup.motion(imu,arrival);
                         }
                         if (gyro != null) gyro.imu(imu.deviceNs, imu.gx, imu.gy, imu.gz);
+                        if (slamQueue != null && !slamQueue.offer(imu)) { slamQueue.poll(); slamQueue.offer(imu); }
                     }
                 }
                 return null;
@@ -152,6 +168,10 @@ public final class ParallaxVisualProbe {
             } finally {
                 if (template != null) PlaneSetup.disconnect(runtime);
                 if (runtime != null) optical = null;
+                if (slamThread != null) {
+                    slamThread.interrupt();
+                    try { slamThread.join(1000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                }
                 sensor.shutdownNow();
                 sensor.awaitTermination(1, TimeUnit.SECONDS);
             }
@@ -180,6 +200,7 @@ public final class ParallaxVisualProbe {
                         hands.submit(stereo, runtime.exposureTime(stereo.frame.deviceNs));
                         return;
                     }
+                    if (slamQueue != null && !slamQueue.offer(stereo)) { slamQueue.poll(); slamQueue.offer(stereo); }
                     var frame = new Frame(stereo.frame.deviceNs, stereo.camera0, stereo.camera1);
                     received.incrementAndGet();
                     if (!pending.offer(frame)) {
@@ -260,6 +281,53 @@ public final class ParallaxVisualProbe {
             }
         } finally {
             camera.shutdownNow();
+        }
+    }
+
+    /** Diagnostic: feed IMU + long-exposure stereo to the stock SLAM module and log pose yield. */
+    private static void runSlamProbe(Context context, byte[] parameters, LinkedBlockingQueue<Object> queue) {
+        Cv10KitSlam slam = null;
+        long frames = 0, poses = 0;
+        byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
+        try {
+            slam = new Cv10KitSlam(context, parameters);
+            Log.i("Cv10KitSlamProbe", "native SLAM session opened");
+            while (!Thread.currentThread().isInterrupted()) {
+                Object item = queue.poll(50, TimeUnit.MILLISECONDS);
+                if (item instanceof Cv10KitReport.Head head) {
+                    try { slam.push(head); } catch (Throwable failure) {
+                        Log.w("Cv10KitSlamProbe", "IMU push failed: " + failure);
+                        break;
+                    }
+                } else if (item instanceof Cv10KitReport.StereoFrame stereo) {
+                    try {
+                        slam.push(stereo);
+                    } catch (Throwable failure) {
+                        Log.w("Cv10KitSlamProbe", "stereo push failed: " + failure);
+                        break;
+                    }
+                    frames++;
+                    var pose = slam.readPose(poseBuffer);
+                    if (pose != null) {
+                        poses++;
+                        if (poses % 60 == 1) {
+                            Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
+                                    + " pos=(" + pose.x + "," + pose.y + "," + pose.z + ")"
+                                    + " quat=(" + pose.qx + "," + pose.qy + "," + pose.qz + "," + pose.qw + ")"
+                                    + " state=" + pose.state0 + "/" + pose.state1);
+                        }
+                    } else if (frames % 300 == 0) {
+                        Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses + " (no pose yet)");
+                    }
+                }
+            }
+        } catch (Throwable failure) {
+            Log.w("Cv10KitSlamProbe", "native SLAM unavailable: " + failure);
+        } finally {
+            if (slam != null) {
+                try { slam.close(); } catch (Throwable ignored) {}
+            }
+            Log.i("Cv10KitSlamProbe", "probe done frames=" + frames + " poses=" + poses);
         }
     }
 
