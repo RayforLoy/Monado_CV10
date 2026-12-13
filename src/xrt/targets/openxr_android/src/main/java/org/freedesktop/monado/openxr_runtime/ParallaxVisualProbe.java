@@ -126,7 +126,7 @@ public final class ParallaxVisualProbe {
             Thread slamThread = null;
             if (slamQueue != null) {
                 byte[] slamParams = parameters;
-                slamThread = new Thread(() -> runSlamProbe(context, slamParams, slamQueue), "CV10 native SLAM");
+                slamThread = new Thread(() -> runSlamProbe(context, slamParams, slamQueue, runtime), "CV10 native SLAM");
                 slamThread.start();
             }
             var imuCount = new AtomicInteger();
@@ -289,7 +289,8 @@ public final class ParallaxVisualProbe {
     }
 
     /** Diagnostic: feed IMU + long-exposure stereo to the stock SLAM module and log pose yield. */
-    private static void runSlamProbe(Context context, byte[] parameters, LinkedBlockingQueue<Object> queue) {
+    private static void runSlamProbe(Context context, byte[] parameters, LinkedBlockingQueue<Object> queue,
+                                     ParallaxRuntimePose runtime) {
         Cv10KitSlam slam = null;
         long frames = 0, poses = 0;
         byte[] poseBuffer = new byte[Cv10KitReport.HeadPose.BYTES];
@@ -317,7 +318,13 @@ public final class ParallaxVisualProbe {
                         var hmd = pose.toHmd();
                         if (hmd != null) {
                             slamPose = hmd;
-                            slamPoseNs = System.nanoTime();
+                            // Timestamp by the pose's own exposure time (host-mapped),
+                            // not receipt time, so display prediction compensates
+                            // the solve latency instead of adding to it.
+                            long exposed = runtime != null
+                                    ? runtime.exposureTime((long) (pose.deviceSeconds * 1e9)) : 0;
+                            long now = System.nanoTime();
+                            slamPoseNs = exposed > 0 && exposed <= now ? exposed : now;
                         }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
