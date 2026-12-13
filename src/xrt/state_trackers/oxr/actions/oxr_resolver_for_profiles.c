@@ -188,7 +188,9 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 	// here the resolver skips both native-profile attempts below, every suggested binding
 	// ends in "No rebinding or fallback", xrSyncActions leaves the grip/aim actions
 	// inactive, ALVR never locates the spaces and SteamVR draws grey controllers.
-	const bool cv10_kit = dev->name == XRT_DEVICE_CV10_KIT;
+	const bool cv10_kit = dev->name == XRT_DEVICE_CV10_KIT ||
+	                      (dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
+	                       strstr(dev->str, "Huawei CV10 6DoF") != NULL);
 	const bool cv10 = cv10_phone || cv10_kit || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER ||
 	                  dev->name == XRT_DEVICE_SIMPLE_CONTROLLER;
 
