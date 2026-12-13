@@ -413,7 +413,7 @@ public final class ParallaxVisualProbe {
 
     private static void initialize() throws IOException {
         if (!OpenCVLoader.initLocal()) throw new IOException("OpenCV 未能加载。");
-        Core.setNumThreads(4);
+        Core.setNumThreads(2);
         Core.setRNGSeed(0);
     }
 
