@@ -328,7 +328,10 @@ public final class ParallaxVisualProbe {
                                     + " pos=(" + pose.x + "," + pose.y + "," + pose.z + ")"
                                     + " quat=(" + pose.qx + "," + pose.qy + "," + pose.qz + "," + pose.qw + ")"
                                     + " state=" + pose.state0 + "/" + pose.state1
-                                    + " t=" + pose.deviceSeconds);
+                                    + " t=" + pose.deviceSeconds
+                                    + " tail=(" + Cv10KitSlam.floatAt(poseBuffer, 44) + ","
+                                    + Cv10KitSlam.floatAt(poseBuffer, 48) + ","
+                                    + Cv10KitSlam.floatAt(poseBuffer, 52) + ")");
                         }
                     } else if (frames % 300 == 0) {
                         Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses + " (no pose yet)");
