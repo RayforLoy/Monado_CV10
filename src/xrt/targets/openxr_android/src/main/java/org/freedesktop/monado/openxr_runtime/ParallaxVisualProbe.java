@@ -351,8 +351,8 @@ public final class ParallaxVisualProbe {
                                     float al = (float) Math.sqrt(ang[0]*ang[0]+ang[1]*ang[1]+ang[2]*ang[2]);
                                     if (al > 12f && al > 0) { ang[0]*=12f/al; ang[1]*=12f/al; ang[2]*=12f/al; }
                                     for (int i = 0; i < 3; i++) {
-                                        linVel[i] += 0.5f * (lin[i] - linVel[i]);
-                                        angVel[i] += 0.5f * (ang[i] - angVel[i]);
+                                        linVel[i] += 0.35f * (lin[i] - linVel[i]);
+                                        angVel[i] += 0.35f * (ang[i] - angVel[i]);
                                     }
                                 }
                             }
@@ -361,9 +361,10 @@ public final class ParallaxVisualProbe {
                             slamPose = hmd;
                             slamLinVel = linVel.clone();
                             slamAngVel = angVel.clone();
-                            // Receipt minus estimated solve latency (one frame
-                            // period); native prediction extrapolates from here.
-                            slamPoseNs = nowNs - 60_000_000L;
+                            // Receipt minus a conservative part of the solve
+                            // latency; native prediction extrapolates from here.
+                            // Full-latency backdating made motion jerky.
+                            slamPoseNs = nowNs - 30_000_000L;
                         }
                         if (poses % 60 == 1) {
                             Log.i("Cv10KitSlamProbe", "frames=" + frames + " poses=" + poses
