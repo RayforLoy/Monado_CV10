@@ -71,18 +71,19 @@ final class OpticalHands implements AutoCloseable {
         Position previous;
         private Vec lastStep;
         volatile Position latest;
+        volatile int rejZ, rejStep, rejWeak;
         void update(StereoHands.Fit fit, long ns, Vec midpoint) {
             update(fit,ns,midpoint,0);
         }
         void update(StereoHands.Fit fit, long ns, Vec midpoint, double turnRate) {
             if (fit == null) return;
             Vec ring = ring(fit,midpoint);
-            if (!(ring.z() < -0.16 && ring.length() < 1.1)) return;
+            if (!(ring.z() < -0.16 && ring.length() < 1.1)) { rejZ++; return; }
             Position old = previous;
             if (old != null && ns <= old.ns) return;
             int a = Long.bitCount(fit.leftMask()), b = Long.bitCount(fit.rightMask());
             if (old != null && ns - old.ns <= MAX_AGE &&
-                    ring.minus(old.ring).length() > .022 + (ns-old.ns)*3.5e-9) return;
+                    ring.minus(old.ring).length() > .022 + (ns-old.ns)*3.5e-9) { rejStep++; return; }
             previous = new Position(ns, ring, a, b);
             long gap = old == null ? Long.MAX_VALUE : ns - old.ns;
             if (gap > MAX_AGE) {
@@ -93,7 +94,7 @@ final class OpticalHands implements AutoCloseable {
                 boolean strong = fit.count() >= 7 && fit.rms() <= 1.2;
                 boolean nearby = last != null && ns - last.ns <= 220_000_000L &&
                         ring.minus(last.ring).length() < .04 && fit.count() >= 5 && fit.rms() <= 1.5;
-                if (!strong && !nearby) return;
+                if (!strong && !nearby) { rejWeak++; return; }
             }
             Position prior = latest;
             if (prior != null && ns - prior.ns <= 220_000_000L) {
@@ -192,7 +193,9 @@ final class OpticalHands implements AutoCloseable {
         if (error != null) return "光学定位已回退 · " + error;
         int n = frames;
         return "左手 " + left.label(now) + "　右手 " + right.label(now)
-                + "\n匹配帧数　左 " + leftHits + "　右 " + rightHits + "　双手 " + both + "/" + n + " 帧 · 平均耗时 " + durationUs / Math.max(1,n) / 1000 + " ms";
+                + "\n匹配帧数　左 " + leftHits + "　右 " + rightHits + "　双手 " + both + "/" + n + " 帧 · 平均耗时 " + durationUs / Math.max(1,n) / 1000 + " ms"
+                + "\n拒收 左 Z/步/弱 " + left.rejZ + "/" + left.rejStep + "/" + left.rejWeak
+                + "　右 " + right.rejZ + "/" + right.rejStep + "/" + right.rejWeak;
     }
 
     public void close() { worker.shutdownNow(); }
