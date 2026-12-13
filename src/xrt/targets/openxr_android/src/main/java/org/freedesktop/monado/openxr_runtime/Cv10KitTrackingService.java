@@ -44,6 +44,14 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
     private static volatile String status = "OpenXR locator tracking is stopped.";
     private static volatile TimedPose latest;
     private static volatile ParallaxRuntimePose parallax;
+    private static volatile HandPointer liveLeftPointer, liveRightPointer;
+
+    /** HOME long-press also recenters both pointer headings (epoch bump). */
+    static void recenterPointers() {
+        HandPointer left = liveLeftPointer, right = liveRightPointer;
+        if (left != null) left.recenter();
+        if (right != null) right.recenter();
+    }
     private static volatile HandInput leftInput, rightInput;
     private static volatile TimedPose leftPose, rightPose;
 
@@ -344,6 +352,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
                         : "Parallax is preparing a stereo reference. Look straight at a bright, textured scene.";
                 var left = new HandPointer(false);
                 var right = new HandPointer(true);
+                liveLeftPointer = left;
+                liveRightPointer = right;
                 ParallaxVisualProbe.runRuntime(usb, device,
                         (seconds, frames, clock) -> LocatorVideo.stream(usb, device, frames, clock),
                         report -> status = report, visual, (report, arrival) -> {
@@ -359,6 +369,8 @@ public final class Cv10KitTrackingService extends Service implements Cv10KitCame
             if (!job.isInterrupted()) status = "OpenXR locator tracking failed: " + failure.getMessage();
         } finally {
             parallax = null;
+            liveLeftPointer = null;
+            liveRightPointer = null;
             latest = null;
             clearHands();
             main.post(() -> {

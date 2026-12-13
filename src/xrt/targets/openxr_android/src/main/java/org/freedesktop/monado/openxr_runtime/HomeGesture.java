@@ -54,6 +54,7 @@ final class HomeGesture {
             }
             if (nativeRecenter != null) {
                 nativeRecenter.invoke(null, nowNs);
+                Cv10KitTrackingService.recenterPointers();
                 Log.i("Cv10KitTracking", "long-press HOME recentered view");
             } else {
                 Log.w("Cv10KitTracking", "view recenter entry point unavailable");

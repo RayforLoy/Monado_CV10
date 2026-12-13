@@ -10,6 +10,7 @@ final class HandPointer {
     private long last, heldSince;
     private int epoch;
     private double bx, by, bz, still;
+    private double lastUpX, lastUpY, lastUpZ;
     private boolean centered;
 
     HandPointer(boolean right) {
@@ -22,11 +23,12 @@ final class HandPointer {
                 (hand.buttons & Cv10KitReport.Hand.STICK_CLICK) != 0);
     }
 
-    Sample step(long time, double ax, double ay, double az, double gx, double gy, double gz, boolean pressed) {
+    synchronized Sample step(long time, double ax, double ay, double az, double gx, double gy, double gz, boolean pressed) {
         double dt = (time - last) * 1e-9;
         last = time;
         double g = Math.sqrt(ax * ax + ay * ay + az * az);
         boolean gravity = g > 8.7 && g < 10.9;
+        if (gravity) { lastUpX = ax / g; lastUpY = ay / g; lastUpZ = az / g; }
         if (sensor == null || dt <= 0 || dt > 0.1) {
             heldSince = 0;
             centered = false;
@@ -76,6 +78,13 @@ final class HandPointer {
             displayed = relative;
         }
         return new Sample(displayed, epoch);
+    }
+
+    /** Recenter on the latest gravity observation (HOME long-press path). */
+    synchronized void recenter() {
+        if (sensor == null || neutral == null) return;
+        if (lastUpX == 0 && lastUpY == 0 && lastUpZ == 0) return;
+        center(lastUpX, lastUpY, lastUpZ);
     }
 
     private void center(double x, double y, double z) {
