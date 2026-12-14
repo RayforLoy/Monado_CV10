@@ -39,6 +39,7 @@ public:
 	std::unique_ptr<zdl::DlContainer::IDlContainer> container;
 	std::unique_ptr<zdl::SNPE::SNPE> snpe;
 	std::mutex mutex;
+	uint32_t inference_count = 0;
 };
 
 class AiModelBuilderImpl {};
@@ -293,7 +294,10 @@ AiModelDescription::~AiModelDescription()
 	modelNetSize_ = 0;
 }
 
-std::string AiModelDescription::GetName() const { return model_name_; }
+const std::string &AiModelDescription::GetName() const
+{
+	return model_name_;
+}
 void *AiModelDescription::GetModelBuffer() const { return modelNetBuffer_; }
 int32_t AiModelDescription::GetFrequency() const { return frequency_; }
 int32_t AiModelDescription::GetFramework() const { return framework_; }
@@ -411,6 +415,10 @@ AiModelMngerClient::Process(AiContext &, std::vector<std::shared_ptr<AiTensor>> 
 	if (!clientImpl_->snpe) return AI_NOT_INIT;
 	constexpr size_t source_pixels = 2u * 640u * 480u;
 	if (inputs[0]->GetSize() != source_pixels || !inputs[0]->GetBuffer()) return AI_INVALID_PARA;
+	if (clientImpl_->inference_count == 0) {
+		__android_log_print(ANDROID_LOG_INFO, "Cv10SnpeHiai", "HTP tensor bytes input=%u output0=%u output1=%u",
+		                    inputs[0]->GetSize(), outputs[0]->GetSize(), outputs[1]->GetSize());
+	}
 	zdl::DlSystem::TensorShape shape({2, 352, 480, 1});
 	auto input = zdl::SNPE::SNPEFactory::getTensorFactory().createTensor(shape);
 	if (!input || input->getSize() != 2u * 352u * 480u) return AI_FAILED;
@@ -422,9 +430,17 @@ AiModelMngerClient::Process(AiContext &, std::vector<std::shared_ptr<AiTensor>> 
 		++input_it;
 	}
 	zdl::DlSystem::TensorMap output_map;
-	if (!clientImpl_->snpe->execute(input.get(), output_map)) return AI_FAILED;
+	if (!clientImpl_->snpe->execute(input.get(), output_map)) {
+		__android_log_print(ANDROID_LOG_ERROR, "Cv10SnpeHiai", "SNPE HTP inference failed");
+		return AI_FAILED;
+	}
 	if (!write_head(output_map.getTensor("hand_head_0"), outputs[0].get(), 18, 22, 30) ||
 	    !write_head(output_map.getTensor("hand_head_1"), outputs[1].get(), 18, 11, 15)) return AI_FAILED;
+	if (clientImpl_->inference_count < 3) {
+		__android_log_print(ANDROID_LOG_INFO, "Cv10SnpeHiai", "Completed HTP hand inference %u",
+		                    clientImpl_->inference_count + 1);
+	}
+	++clientImpl_->inference_count;
 	return AI_SUCCESS;
 }
 

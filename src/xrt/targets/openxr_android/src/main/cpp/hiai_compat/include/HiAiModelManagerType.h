@@ -220,7 +220,8 @@ public:
     AiModelDescription(const std::string& pmodelName, const int32_t frequency, const int32_t framework,
         const int32_t pmodelType, const int32_t pdeviceType);
     virtual ~AiModelDescription();
-    std::string GetName() const;
+    // The bundled libVR6Dof.so expects the reference-return ABI here.
+    const std::string& GetName() const;
     void* GetModelBuffer() const;
     AIStatus SetModelBuffer(const void* data, uint32_t size);
     int32_t GetFrequency() const;

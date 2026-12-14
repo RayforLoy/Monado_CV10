@@ -24,7 +24,7 @@ final class Cv10KitHands implements AutoCloseable {
     private static final String CONFIG_HASH = "75de7b935b0ac46b9cd32542aaaf62df806ef129b3146356cce11617ae8bdec3";
     private static final String MODEL = "SDmmm1_fp16_480_640.om";
     private static final String SNPE_MODEL = "SDmmm1_fp16_480_640_htp.dlc";
-    private static final String SNPE_MODEL_HASH = "c344998e4b40f4c49fe933303c243fb04cc1ec340a89222c0119870924088175";
+    private static final String SNPE_MODEL_HASH = "8a700c4bbf9bdacf63eabf180c0e97744403a75a9f41933cb429909255031eae";
     private static final long APK_LIMIT = 512L * 1024 * 1024;
     private static final String[][] ASSETS = {
         {"libc++_shared.so", "d5d0588bbc3c1c8f25b890ba6a97694dc8fe3d4dce7fbc5204107c1342034282"},
