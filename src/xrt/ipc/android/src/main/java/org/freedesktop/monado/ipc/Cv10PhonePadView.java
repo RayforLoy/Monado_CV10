@@ -223,9 +223,11 @@ final class Cv10PhonePadView extends FrameLayout {
         cancelControls();
         menuOpen = true;
         sheet.removeAllViews();
-        if (mode != 0) menuButton(R.string.pad_vr, () -> selectMode(0));
-        if (mode != 1) menuButton(R.string.pad_xbox, () -> selectMode(1));
-        if (input.paired() && mode != 2) menuButton(R.string.pad_pc, () -> selectMode(2));
+        if (phoneAvailable) {
+            if (mode != 0) menuButton(R.string.pad_vr, () -> selectMode(0));
+            if (mode != 1) menuButton(R.string.pad_xbox, () -> selectMode(1));
+            if (input.paired() && mode != 2) menuButton(R.string.pad_pc, () -> selectMode(2));
+        }
         int recording = input.recordingLabel();
         if (recording != 0) {
             menuButton(recording, () -> {
@@ -253,6 +255,9 @@ final class Cv10PhonePadView extends FrameLayout {
     private void switchPhoneAndClose(int hand) {
         input.switchPhone(hand);
         if (suspended) input.suspend(false);
+        // Gamepad modes only exist while the phone is the active controller;
+        // fall back to the VR pad so the dock-only face cannot stay hidden.
+        if (mode != 0 && !phoneAvailable) mode = 0;
         menuOpen = false;
         updateFace();
         if (mode != 0) input.gamepad(mode, new int[7]);
@@ -277,9 +282,11 @@ final class Cv10PhonePadView extends FrameLayout {
         sheet.setOnTouchListener(null);
         sheet.setOnClickListener(null);
         sheet.setContentDescription(null);
-        if (mode != 0) menuButton(R.string.pad_vr, () -> { wakeToMenu(); selectMode(0); });
-        if (mode != 1) menuButton(R.string.pad_xbox, () -> { wakeToMenu(); selectMode(1); });
-        if (input.paired() && mode != 2) menuButton(R.string.pad_pc, () -> { wakeToMenu(); selectMode(2); });
+        if (phoneAvailable) {
+            if (mode != 0) menuButton(R.string.pad_vr, () -> { wakeToMenu(); selectMode(0); });
+            if (mode != 1) menuButton(R.string.pad_xbox, () -> { wakeToMenu(); selectMode(1); });
+            if (input.paired() && mode != 2) menuButton(R.string.pad_pc, () -> { wakeToMenu(); selectMode(2); });
+        }
         int recording = input.recordingLabel();
         if (recording != 0) {
             menuButton(recording, () -> {
