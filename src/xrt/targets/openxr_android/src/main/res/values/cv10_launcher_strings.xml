@@ -26,6 +26,7 @@
     <string name="cv10_runtime_log_started">Recording runtime log to\n%1$s</string>
     <string name="cv10_runtime_log_stopped">Runtime log saved</string>
     <string name="cv10_runtime_log_share">Share runtime log</string>
+    <string name="cv10_screenshot">Screenshot headset</string>
     <string name="cv10_runtime_log_share_failed">No app available to share the log</string>
     <string name="cv10_runtime_log_share_selected">Share selected</string>
     <string name="cv10_phone_start">Phone control for OpenXR apps</string>

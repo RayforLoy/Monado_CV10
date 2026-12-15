@@ -26,6 +26,7 @@
     <string name="cv10_runtime_log_started">正在录制运行时日志到\n%1$s</string>
     <string name="cv10_runtime_log_stopped">运行时日志已保存</string>
     <string name="cv10_runtime_log_share">共享运行时日志</string>
+    <string name="cv10_screenshot">截取头显画面</string>
     <string name="cv10_runtime_log_share_failed">没有可用的应用来共享该日志</string>
     <string name="cv10_runtime_log_share_selected">共享所选日志</string>
     <string name="cv10_phone_start">手机操控 OpenXR 应用</string>

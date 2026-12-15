@@ -387,6 +387,7 @@ class Cv10HomeActivity : AppCompatActivity(), DisplayManager.DisplayListener {
         page.removeAllViews(); heading(S.desk_device)
         line(getString(S.desk_panel) + " · " + output, page)
         if (Cv10VrRecording.supported()) {
+            button(getString(S.cv10_screenshot)) { MonadoView.captureCv10Screenshot(this) }
             button(getString(recordLabel)) { Cv10VrRecording.toggle(this, true) }.isEnabled = Cv10VrRecording.buttonEnabled()
             if (Cv10VrRecording.isWaiting()) line(getString(org.freedesktop.monado.auxiliary.R.string.cv10_video_waiting))
         }
