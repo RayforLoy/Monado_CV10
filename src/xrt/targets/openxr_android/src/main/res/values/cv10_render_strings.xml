@@ -8,5 +8,4 @@
     <string name="cv10_render_custom">Custom supersampling</string>
     <string name="cv10_render_size_hint">Square render size per eye (pixels)</string>
     <string name="cv10_render_size_error">Enter a size from %1$d to %2$d pixels.</string>
-    <string name="cv10_render_enhanced">Enable enhanced render mode (center sharpening)</string>
 </resources>

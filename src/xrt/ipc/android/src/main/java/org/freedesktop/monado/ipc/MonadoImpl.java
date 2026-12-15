@@ -78,8 +78,7 @@ public class MonadoImpl extends IMonado.Stub {
                 if (key == null || Cv10IpdSettings.IPD_MM.equals(key)) {
                     nativeSetCv10IpdMm(Cv10IpdSettings.readOverride(preferences));
                 }
-                if (key == null || Cv10RenderSettings.SUPERSAMPLING_EYE_SIZE.equals(key)
-                        || Cv10RenderSettings.ENABLE_ENHANCED_RENDER_MODE.equals(key)) {
+                if (key == null || Cv10RenderSettings.SUPERSAMPLING_EYE_SIZE.equals(key)) {
                     updateRenderSettings(preferences);
                 }
             };
@@ -100,8 +99,7 @@ public class MonadoImpl extends IMonado.Stub {
     }
 
     private static void updateRenderSettings(SharedPreferences preferences) {
-        nativeSetCv10RenderSettings(Cv10RenderSettings.readSupersamplingEyeSize(preferences),
-                Cv10RenderSettings.readEnhancedRenderMode(preferences));
+        nativeSetCv10RenderSettings(Cv10RenderSettings.readSupersamplingEyeSize(preferences), false);
     }
 
     @Override

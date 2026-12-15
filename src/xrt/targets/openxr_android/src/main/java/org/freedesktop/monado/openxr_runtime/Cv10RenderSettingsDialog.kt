@@ -5,7 +5,6 @@ package org.freedesktop.monado.openxr_runtime
 import android.app.Activity
 import android.text.InputType
 import android.view.View
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -56,14 +55,9 @@ internal fun showCv10RenderSettings(activity: Activity) {
             else -> custom.id
         })
     }
-    val enhanced = CheckBox(activity).apply {
-        setText(R.string.cv10_render_enhanced)
-        isChecked = Cv10RenderSettings.readEnhancedRenderMode(preferences)
-    }
     content.addView(TextView(activity).apply { setText(R.string.cv10_render_description) })
     content.addView(options)
     content.addView(size)
-    content.addView(enhanced)
     val dialog = AlertDialog.Builder(activity)
         .setTitle(R.string.cv10_render_title)
         .setView(ScrollView(activity).apply { addView(content) })
@@ -86,7 +80,6 @@ internal fun showCv10RenderSettings(activity: Activity) {
         }
         preferences.edit()
             .putInt(Cv10RenderSettings.SUPERSAMPLING_EYE_SIZE, selectedSize)
-            .putBoolean(Cv10RenderSettings.ENABLE_ENHANCED_RENDER_MODE, enhanced.isChecked)
             .apply()
         dialog.dismiss()
     }

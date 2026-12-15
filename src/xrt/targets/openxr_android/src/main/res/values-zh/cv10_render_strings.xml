@@ -8,5 +8,4 @@
     <string name="cv10_render_custom">自定义超分辨率</string>
     <string name="cv10_render_size_hint">单眼正方形画面的边长（像素）</string>
     <string name="cv10_render_size_error">请输入 %1$d 到 %2$d 之间的像素数。</string>
-    <string name="cv10_render_enhanced">启用增强渲染模式（中心锐化）</string>
 </resources>
