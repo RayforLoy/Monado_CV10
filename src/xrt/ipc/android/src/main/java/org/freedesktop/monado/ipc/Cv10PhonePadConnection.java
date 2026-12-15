@@ -48,11 +48,15 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     }
 
     @Override public synchronized int activateForWindow(int rotation, boolean preferOverlay) {
+        Log.i(TAG, "activateForWindow rotation=" + rotation + " preferOverlay=" + preferOverlay
+                + " available=" + Cv10ControllerRoles.phonePadAvailable(context)
+                + " suspended=" + suspended + " visible=" + visible);
         if (!allowed() || !foreground.getAsBoolean()) return INACTIVE;
         if (!Cv10ControllerRoles.phonePadAvailable(context)) {
-            // Phone assigned to neither hand: attach only the closed surface
-            // (buttons hidden) so long-press can switch the phone back in.
-            // The phone sensor service stays off until a switch re-enables it.
+            // Phone assigned to neither hand (other controller mappings
+            // exist): attach the pad surface in its dock-only form (bottom
+            // volume/long-press row) so switching back stays reachable by
+            // long-press. The sensor service stays off meanwhile.
             visible = true;
             portraitRotation = rotation;
             return overlay.show() ? OVERLAY : INACTIVE;

@@ -41,6 +41,9 @@ final class Cv10PhonePadView extends FrameLayout {
         default boolean canSixDofToggle() { return false; }
         default boolean sixDofWithoutControllers() { return false; }
         default void setSixDofWithoutControllers(boolean value) {}
+        /** Dim the hosting window to black until touched again (overlay only). */
+        default boolean canScreenOff() { return false; }
+        default void setScreenOff(boolean off) {}
     }
 
     private final Cv10XboxFace xbox;
@@ -50,9 +53,10 @@ final class Cv10PhonePadView extends FrameLayout {
     private final Context resources;
     private final Input input;
     private boolean padGestureHeld, padButtonHeld, suspended;
-    /** False when the phone is assigned to neither hand: buttons hidden,
-     *  long-press still offers switching the phone back in. */
+    /** False when the phone is assigned to neither hand (other mappings
+     *  exist, e.g. 6DoF kit): pad controls hidden. */
     private boolean phoneAvailable = true;
+    private boolean screenOff;
     private final GestureDetector reopen;
 
     private int dp(int value) { return Cv10PhonePadSkin.dp(this, value); }
@@ -147,6 +151,13 @@ final class Cv10PhonePadView extends FrameLayout {
         controls[SCREENSHOT].setOnClickListener(v -> input.screenshot());
         face = new Face(context, layout, title, hint, controls);
         addView(face);
+        setOnTouchListener((v, event) -> {
+            if (screenOff && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                setScreenOff(false);
+                return true;
+            }
+            return false;
+        });
         xbox = new Cv10XboxFace(context, resources, state -> {
             if (mode != 0 && !menuOpen && !suspended) input.gamepad(mode, state);
         }, this::showMenu);
@@ -169,6 +180,23 @@ final class Cv10PhonePadView extends FrameLayout {
             selectMode(mode);
         });
         b.setText((on ? "\u2713 " : "") + label(R.string.pad_sixdof_no_controllers));
+    }
+
+    private void screenOffButton() {
+        if (!input.canScreenOff()) return;
+        menuButton(R.string.pad_screen_off, () -> setScreenOff(true));
+    }
+
+    private void setScreenOff(boolean off) {
+        if (screenOff == off) return;
+        screenOff = off;
+        if (off) {
+            cancelControls();
+            padGestureHeld = padButtonHeld = false;
+            menuOpen = false;
+        }
+        input.setScreenOff(off);
+        updateFace();
     }
 
     private Button menuButton(int label, Runnable action) {
@@ -205,8 +233,8 @@ final class Cv10PhonePadView extends FrameLayout {
                 selectMode(mode);
             });
         }
-        menuButton(R.string.pad_swap_hands, () -> {
-            input.swapHands();
+        menuButton(R.string.pad_capture, () -> {
+            input.screenshot();
             selectMode(mode);
         });
         if (input.canSwitchPhone()) {
@@ -218,8 +246,7 @@ final class Cv10PhonePadView extends FrameLayout {
                     org.freedesktop.monado.auxiliary.Cv10ControllerRoles.PHONE_OFF));
         }
         sixDofToggleButton();
-        menuButton(R.string.pad_close, () -> input.suspend(true));
-        menuButton(R.string.pad_resume, () -> selectMode(mode));
+        screenOffButton();
         updateFace();
     }
 
@@ -253,6 +280,19 @@ final class Cv10PhonePadView extends FrameLayout {
         if (mode != 0) menuButton(R.string.pad_vr, () -> { wakeToMenu(); selectMode(0); });
         if (mode != 1) menuButton(R.string.pad_xbox, () -> { wakeToMenu(); selectMode(1); });
         if (input.paired() && mode != 2) menuButton(R.string.pad_pc, () -> { wakeToMenu(); selectMode(2); });
+        int recording = input.recordingLabel();
+        if (recording != 0) {
+            menuButton(recording, () -> {
+                input.toggleRecording();
+                wakeToMenu();
+                selectMode(mode);
+            });
+        }
+        menuButton(R.string.pad_capture, () -> {
+            wakeToMenu();
+            input.screenshot();
+            selectMode(mode);
+        });
         if (input.canSwitchPhone()) {
             menuButton(R.string.pad_phone_left, () -> switchPhoneAndClose(
                     org.freedesktop.monado.auxiliary.Cv10ControllerRoles.PHONE_LEFT));
@@ -264,15 +304,7 @@ final class Cv10PhonePadView extends FrameLayout {
             }
         }
         sixDofToggleButton();
-        menuButton(R.string.pad_swap_hands, () -> {
-            input.swapHands();
-            wakeToMenu();
-            selectMode(mode);
-        });
-        menuButton(R.string.pad_restore_control, () -> {
-            wakeToMenu();
-            selectMode(mode);
-        });
+        screenOffButton();
         updateFace();
     }
 
@@ -283,6 +315,7 @@ final class Cv10PhonePadView extends FrameLayout {
             cancelControls();
             padGestureHeld = padButtonHeld = false;
         }
+        face.updateVisibility();
         if (!menuOpen) updateSheet();
         updateFace();
     }
@@ -310,14 +343,15 @@ final class Cv10PhonePadView extends FrameLayout {
         updateFace();
     }
 
-    /** Sheet content for the closed/off states; menus build their own. */
+    /** Sheet content for the suspended state; menus build their own. When
+     *  the phone is merely unassigned, the face stays up with only the
+     *  volume/long-press dock visible instead of this sheet. */
     private void updateSheet() {
         if (menuOpen) return;
         sheet.removeAllViews();
-        if (suspended || !phoneAvailable) {
+        if (suspended) {
             TextView hint = new TextView(getContext());
-            hint.setText(label(R.string.pad_sleep) + "\n" +
-                    label(phoneAvailable ? R.string.pad_wake : R.string.pad_off_hint));
+            hint.setText(label(R.string.pad_sleep) + "\n" + label(R.string.pad_wake));
             hint.setTextColor(Cv10PhonePadSkin.TEXT);
             hint.setTextSize(20); hint.setGravity(Gravity.CENTER);
             sheet.addView(hint);
@@ -325,7 +359,7 @@ final class Cv10PhonePadView extends FrameLayout {
             android.widget.LinearLayout.LayoutParams size = new android.widget.LinearLayout.LayoutParams(-2,-2);
             size.topMargin = dp(16);
             restore.setLayoutParams(size);
-            sheet.setContentDescription(label(phoneAvailable ? R.string.pad_wake : R.string.pad_off_hint));
+            sheet.setContentDescription(label(R.string.pad_wake));
             sheet.setOnTouchListener((v,event) -> reopen.onTouchEvent(event));
             sheet.setOnClickListener(v -> { if (v.isAccessibilityFocused() || !v.isInTouchMode()) wakeOrMenu(); });
         } else {
@@ -334,9 +368,9 @@ final class Cv10PhonePadView extends FrameLayout {
     }
 
     private void updateFace() {
-        face.setVisibility(phoneAvailable && !menuOpen && !suspended && mode==0 ? VISIBLE : GONE);
-        xbox.setVisibility(phoneAvailable && !menuOpen && !suspended && mode!=0 ? VISIBLE : GONE);
-        sheet.setVisibility(menuOpen || suspended || !phoneAvailable ? VISIBLE : GONE);
+        face.setVisibility(!screenOff && !menuOpen && !suspended && mode==0 ? VISIBLE : GONE);
+        xbox.setVisibility(phoneAvailable && !screenOff && !menuOpen && !suspended && mode!=0 ? VISIBLE : GONE);
+        sheet.setVisibility(!screenOff && (menuOpen || suspended) ? VISIBLE : GONE);
         requestLayout();
     }
 
@@ -432,8 +466,13 @@ final class Cv10PhonePadView extends FrameLayout {
         }
 
         void updateVisibility() {
+            // Unassigned (other mappings exist, e.g. 6DoF kit): only the
+            // bottom volume/long-press dock remains; title, hint and all
+            // pad controls hide.
+            title.setVisibility(phoneAvailable ? VISIBLE : GONE);
+            hint.setVisibility(phoneAvailable ? VISIBLE : GONE);
             for (int i = 0; i < controls.length; i++) {
-                controls[i].setVisibility(i == VOLUME || layout.enabled(i) ? VISIBLE : GONE);
+                controls[i].setVisibility(i == VOLUME || (phoneAvailable && layout.enabled(i)) ? VISIBLE : GONE);
             }
         }
 

@@ -199,8 +199,11 @@ class Cv10PhoneControllerService @Inject constructor(@ApplicationContext private
 
     @Synchronized override fun recenter(client: Any) {
         if (owner !== client) return
+        // Same effect as a long-press Home: reset the laser pose and the
+        // view direction together (swipe-up-hold on the pad touchpad).
         center()
         sharedCenterTime = System.nanoTime()
+        Cv10ControllerLauncherInput.requestViewRecenterNow()
     }
 
     @Synchronized private fun center() {
