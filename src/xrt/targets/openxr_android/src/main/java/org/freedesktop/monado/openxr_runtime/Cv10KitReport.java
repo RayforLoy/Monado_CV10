@@ -136,6 +136,10 @@ final class Cv10KitReport {
 
         HmdPose toHmd() {
             if (!valid()) return null;
+            return hmdFromLocator(x, y, z, qx, qy, qz, qw);
+        }
+
+        static HmdPose hmdFromLocator(float x, float y, float z, float qx, float qy, float qz, float qw) {
             // Factory alignment from TransSlamCoord2Hmd. Apply the rotated lever arm in SLAM space first.
             float[] aligned = multiply(qx, qy, qz, qw, 0.211309f, 0.211309f, 0.0468461f, 0.953154f);
             float ax = aligned[0], ay = aligned[1], az = aligned[2], aw = aligned[3];
@@ -212,6 +216,12 @@ final class Cv10KitReport {
     static StereoFrame stereo(ByteBuffer plane, int rowStride, int pixelStride) {
         Frame metadata = frame(plane, rowStride, pixelStride);
         return metadata == null ? null : new StereoFrame(metadata, plane, rowStride);
+    }
+
+    static StereoFrame trackingFrame(ByteBuffer plane) {
+        Frame metadata = frame(plane, FRAME_WIDTH, 1);
+        return metadata == null || metadata.frameMarker != 0
+                ? null : new StereoFrame(metadata, plane, FRAME_WIDTH);
     }
 
     private static int u8(ByteBuffer buffer, int at) {

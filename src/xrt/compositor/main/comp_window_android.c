@@ -200,7 +200,6 @@ comp_window_android_init_swapchain(struct comp_target *ct, uint32_t width, uint3
 		                                                             android_globals_get_context());
 		if (isfinite(hz) && hz > 0.0f) {
 			c->frame_interval_ns = time_s_to_ns(1.0 / hz);
-			c->xdev_compositor_mode.frame_interval_ns = c->frame_interval_ns;
 			COMP_INFO(c, "CV10_OUTPUT_RATE %.2f Hz period_ns=%" PRIi64, hz, c->frame_interval_ns);
 		}
 	}

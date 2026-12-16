@@ -44,8 +44,8 @@ internal class Cv10PhoneOrientation {
         return needsCenter
     }
 
-    fun center(heading: Float) {
-        if (!hasSample) return
+    /** Compute the rotation matrix and top-edge flag from the latest quaternion. */
+    private fun computeMatrix() {
         // Only centering needs the matrix. Convert Android's WXYZ quaternion to a rotation vector.
         rotationVector[0] = sensorQuaternion[1]
         rotationVector[1] = sensorQuaternion[2]
@@ -56,6 +56,26 @@ internal class Cv10PhoneOrientation {
         val top = if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) 0 else 1
         // Use the top edge of a flat phone and the back of an upright phone.
         armUsesTopEdge = abs(matrix[top + 6]) < abs(matrix[8])
+    }
+
+    /**
+     * First-sample alignment: keep the phone's current direction instead of
+     * snapping the laser to the view forward. The yaw offset is zero, so the
+     * laser follows the phone in its sensor frame. Pitch and roll stay
+     * gravity-referenced; a long-press Home recenter can redefine the
+     * forward reference at any time.
+     */
+    fun alignInitial() {
+        if (!hasSample) return
+        computeMatrix()
+        worldFromSensor = enuToXr
+    }
+
+    fun center(heading: Float) {
+        if (!hasSample) return
+        computeMatrix()
+
+        val top = if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) 0 else 1
         val axis = if (armUsesTopEdge) top else 2
         val sign = if (armUsesTopEdge && rotation != Surface.ROTATION_90 && rotation != Surface.ROTATION_180) 1f else -1f
         // The device's +Y is the physical top in natural orientation, even if the pad UI is rotated.

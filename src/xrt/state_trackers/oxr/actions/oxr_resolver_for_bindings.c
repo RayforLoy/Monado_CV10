@@ -257,9 +257,36 @@ append_resolved_input(struct oxr_logger *log,
 
 	enum xrt_input_name target_name = source_input;
 	enum xrt_input_name target_dpad_activate = source_dpad_activate;
-	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER) {
+	// Kit controllers keep the Simple device name but expose the full Touch
+	// input set with aim/grip routed to the native SIMPLE poses. Without this
+	// mapping an Oculus Touch suggested binding resolves to TOUCH_GRIP_POSE,
+	// which the kit device does not expose -> "Pose action bound to nothing".
+	const bool cv10_kit = dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
+	    strstr(dev->str, "Huawei CV10 6DoF") != NULL;
+	if (dev->name == XRT_DEVICE_CV10_PHONE || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER || cv10_kit ||
+	    dev->name == XRT_DEVICE_CV10_KIT) {
 		if (source_input == XRT_INPUT_TOUCH_AIM_POSE) target_name = XRT_INPUT_SIMPLE_AIM_POSE;
 		if (source_input == XRT_INPUT_TOUCH_GRIP_POSE) target_name = XRT_INPUT_SIMPLE_GRIP_POSE;
+	}
+	// Map only the kit. Each side exposes one primary and one Back/secondary button.
+	if (dev->name == XRT_DEVICE_CV10_KIT) {
+		switch (source_input) {
+		case XRT_INPUT_GENERIC_GRIP_POSE:
+		case XRT_INPUT_GENERIC_GRIP_SURFACE_POSE: target_name = XRT_INPUT_SIMPLE_GRIP_POSE; break;
+		case XRT_INPUT_GENERIC_AIM_POSE: target_name = XRT_INPUT_SIMPLE_AIM_POSE; break;
+		case XRT_INPUT_GENERIC_TRIGGER_VALUE: target_name = XRT_INPUT_TOUCH_TRIGGER_VALUE; break;
+		case XRT_INPUT_GENERIC_SQUEEZE_VALUE: target_name = XRT_INPUT_TOUCH_SQUEEZE_VALUE; break;
+		case XRT_INPUT_GENERIC_THUMBSTICK: target_name = XRT_INPUT_TOUCH_THUMBSTICK; break;
+		case XRT_INPUT_GENERIC_THUMBSTICK_CLICK: target_name = XRT_INPUT_TOUCH_THUMBSTICK_CLICK; break;
+		case XRT_INPUT_GENERIC_PRIMARY_CLICK:
+			target_name = oxr_io_cache_find_input(io_cache, dev, XRT_INPUT_TOUCH_X_CLICK)
+			                  ? XRT_INPUT_TOUCH_X_CLICK : XRT_INPUT_TOUCH_A_CLICK;
+			break;
+		case XRT_INPUT_GENERIC_SECONDARY_CLICK:
+		case XRT_INPUT_TOUCH_B_CLICK:
+		case XRT_INPUT_TOUCH_Y_CLICK: target_name = XRT_INPUT_SIMPLE_MENU_CLICK; break;
+		default: break;
+		}
 	}
 	if (log->inst != NULL && log->inst->quirks.alvr_cv10_phone_grip &&
 	    dev->name == XRT_DEVICE_CV10_PHONE && source_input == XRT_INPUT_TOUCH_GRIP_POSE &&

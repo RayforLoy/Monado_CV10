@@ -23,6 +23,7 @@ def build():
 
     def rounded_panel(name, width, height, radius, y, back, front, color):
         # Counter-clockwise rounded outline on XY. +Y is up, +Z is the touch surface facing the user.
+        # Vertices are rotated into the grip frame below (see to_grip) before being stored.
         ring = []
         for quadrant, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
             for step in range(5):
@@ -47,6 +48,11 @@ def build():
             positions.extend(((ax, ay, back), (bx, by, back), (bx, by, front), (ax, ay, front)))
             normals.extend([((by - ay) / length, (ax - bx) / length, 0)] * 4)
             indices.extend(base + k for k in (0, 1, 2, 0, 2, 3))
+        # Bake the device->grip rotation into the geometry so the model sits
+        # upright under the aim-aligned grip pose (forward -Z = phone top edge,
+        # up +Y = screen normal). (x, y, z) -> (x, z, -y) is a proper rotation.
+        positions = [(x, z, -y) for (x, y, z) in positions]
+        normals = [(x, z, -y) for (x, y, z) in normals]
         p = accessor(positions, "f", "VEC3", 5126, 34962)
         n = accessor(normals, "f", "VEC3", 5126, 34962)
         idx = accessor([(i,) for i in indices], "H", "SCALAR", 5123, 34963)

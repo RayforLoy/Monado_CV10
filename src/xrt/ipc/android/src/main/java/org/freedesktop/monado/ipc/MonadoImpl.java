@@ -78,8 +78,7 @@ public class MonadoImpl extends IMonado.Stub {
                 if (key == null || Cv10IpdSettings.IPD_MM.equals(key)) {
                     nativeSetCv10IpdMm(Cv10IpdSettings.readOverride(preferences));
                 }
-                if (key == null || Cv10RenderSettings.SUPERSAMPLING_EYE_SIZE.equals(key)
-                        || Cv10RenderSettings.ENABLE_ENHANCED_RENDER_MODE.equals(key)) {
+                if (key == null || Cv10RenderSettings.SUPERSAMPLING_EYE_SIZE.equals(key)) {
                     updateRenderSettings(preferences);
                 }
             };
@@ -93,12 +92,14 @@ public class MonadoImpl extends IMonado.Stub {
         cv10Optics.registerOnSharedPreferenceChangeListener(cv10OpticsListener);
         nativeSetCv10IpdMm(Cv10IpdSettings.readOverride(cv10Optics));
         updateRenderSettings(cv10Optics);
+        // Resume runtime log recording if it was left on (e.g. to reproduce
+        // a black screen on this system); no-op when the pref is off.
+        org.freedesktop.monado.auxiliary.Cv10RuntimeLog.startIfEnabled(this.context);
         nativeStartServer(this.context);
     }
 
     private static void updateRenderSettings(SharedPreferences preferences) {
-        nativeSetCv10RenderSettings(Cv10RenderSettings.readSupersamplingEyeSize(preferences),
-                Cv10RenderSettings.readEnhancedRenderMode(preferences));
+        nativeSetCv10RenderSettings(Cv10RenderSettings.readSupersamplingEyeSize(preferences), false);
     }
 
     @Override
@@ -140,9 +141,20 @@ public class MonadoImpl extends IMonado.Stub {
     @Override
     public ICv10PhonePad connectWithPhonePad(ParcelFileDescriptor fd, IBinder clientLife) throws RemoteException {
         connectClient(fd, clientLife);
-        if (!org.freedesktop.monado.auxiliary.Cv10ControllerRoles.enabled(context)) return null;
-        int pid = Binder.getCallingPid();
-        return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> nativePrimarySession(pid));
+        return connectPhonePad(clientLife);
+    }
+
+    @Override
+    public ICv10PhonePad connectPhonePad(IBinder clientLife) throws RemoteException {
+        // Even with the phone assigned to neither hand a connection is
+        // returned: the overlay attaches in its closed form (buttons hidden)
+        // so long-press can switch the phone back in. Host activation and
+        // input forwarding are gated on phonePadAvailable() instead.
+        // Standard OpenXR Loader clients manage their own activity lifecycle. Their
+        // runtime is loaded in-process, so the IPC server cannot always identify
+        // them as the focused legacy client; the per-process connection is scoped
+        // to the caller and activate/hide follows that activity's resume/pause.
+        return new Cv10PhonePadConnection(context, clientLife, phonePadHost, () -> true);
     }
 
     private static native boolean nativePrimarySession(int pid);

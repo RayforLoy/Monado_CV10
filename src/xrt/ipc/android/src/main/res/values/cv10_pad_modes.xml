@@ -5,6 +5,7 @@
     <string name="pad_xbox">Xbox controller</string>
     <string name="pad_pc">Xbox controller · paired PC</string>
     <string name="pad_close">Close phone controller</string>
+    <string name="pad_swap_hands">Swap left/right hands</string>
     <string name="pad_resume">Continue</string>
     <string name="pad_sleep">Phone controller is closed</string>
     <string name="pad_wake">Double-tap the center to resume</string>
@@ -15,4 +16,11 @@
     <string name="pad_try_back">Use the Android Back gesture or key to return to editing.</string>
     <string name="pad_finish_try">End preview</string>
     <string name="pad_restore_control">Restore controls</string>
+    <string name="pad_phone_left">Phone controller: left hand</string>
+    <string name="pad_phone_right">Phone controller: right hand</string>
+    <string name="pad_phone_off">Phone controller: off</string>
+    <string name="pad_off_hint">Long-press for controls</string>
+    <string name="pad_sixdof_no_controllers">6DoF tracking without controllers</string>
+    <string name="pad_capture">Headset screenshot</string>
+    <string name="pad_screen_off">Turn off screen</string>
 </resources>

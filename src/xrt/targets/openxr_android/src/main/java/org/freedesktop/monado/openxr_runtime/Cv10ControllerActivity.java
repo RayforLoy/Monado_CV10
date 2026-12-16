@@ -77,7 +77,7 @@ public class Cv10ControllerActivity extends Activity {
         setTitle(probeMode() ? "CV10 Controller Probe" : "CV10 Bluetooth Controller");
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        int padding = (int) (20 * getResources().getDisplayMetrics().density);
         layout.setPadding(padding, padding, padding, padding);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(layout);

@@ -38,7 +38,7 @@ Fold7 使用原版 Hello XR 做同动对照时，诊断构建的运动中重复�
 
 **v0.1.4-rc.5** 提供新的「设备」「应用」「设置」首页。下载 arm64-v8a 预览 APK 后，从「设备」按提示安装 Khronos OpenXR Runtime Broker、选择与当前安装相符的运行时、授权 USB，再从「应用」启动本机 XR 应用。离线安装 Broker 可使用同一发布页的 Khronos 签名 APK。在「设置 → 关于」可手动检查本渠道与手机 ABI 兼容的更新，查看版本说明。[rc.5 安装包、Windows 工具与摘要](https://github.com/RayforLoy/Monado_CV10/releases/tag/v0.1.4-rc.5)
 
-手机手柄的音量栏旁有长按菜单键，可切换 VR / Xbox 布局或关闭手柄。关闭时屏幕中央会显示双击恢复提示。Xbox 布局向本机 OpenXR 应用提供游戏手柄；ALVR 可使用 Touch 动作。Windows 游戏需要原生 XInput 时，从发布页下载 Windows 接收端，在「设置 → 手柄与输入」配对后从长按菜单切换。[Windows 配对说明](tools/cv10-gamepad/README.md)
+手机手柄的音量栏旁有长按菜单键，可切换 VR / Xbox / 已配对 PC 布局、左右手互换、把手机切到左手或右手、关闭手机手柄，以及「无手柄时也启用 6DoF 追踪」开关。关闭手机手柄时，应用画面上的手柄按钮全部隐藏，只保留中央提示页；长按提示页（或长按菜单键）仍会打开切换菜单，可把手机切回任一手或继续使用。仅关闭（未在设置中排除手机）时双击屏幕中央也可直接恢复。Xbox 布局向本机 OpenXR 应用提供游戏手柄；ALVR 可使用 Touch 动作。Windows 游戏需要原生 XInput 时，从发布页下载 Windows 接收端，在「设置 → 手柄与输入」配对后从长按菜单切换。[Windows 配对说明](tools/cv10-gamepad/README.md)
 
 手机刷新率位于「设备 → 系统服务」。默认跟随系统。列表按手机当前分辨率提供候选档位，单独显示眼镜的面板频率。除已验证的 Fold7 120 Hz 路径外，先通过八秒试用并核对原设置恢复，再开放会话提频和持续保持。
 
@@ -89,7 +89,7 @@ Fold7 使用原版 Hello XR 做同动对照时，诊断构建的运动中重复�
 - **手机控制时**，转动手机瞄准，轻点确认，中央区域横滑翻页。从两侧标记向内滑动返回，从底部标记向上滑后松手回菜单首页，保持约一秒会将菜单和光标一起回正。标记位于 Android 系统手势区内侧，屏幕最外沿由系统处理。折叠屏上使用前台启动器触摸区，电源键沿用 Android 行为。[华为 VR Glass 手机操控方式](https://consumer.huawei.com/cn/support/content/zh-cn00776840/)
 - **CF20 控制时**，已选用的 CF20 连上后自动接管指针，按确认键选择，返回键关闭 3D 菜单，横滑手柄触控板翻页。短按手柄主页键回菜单首页，长按约一秒使菜单和指针回正。断开后等待原手柄重连，也可轻触手机上的提示恢复手机控制。[原厂手机与 CF20 的切换](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/controller/oem-controller-switching.md)
 - **3D 菜单光标**采用原厂的世界空间规则。白色空心环落在命中的控件上，射线在约 80% 的命中距离处收尖。指向空处时，光环移到默认远端并缩为四分之一。菜单、环和射线逐眼绘制，共用深度缓冲。
-- **第三方应用中的手机手柄**　在 Monado 的应用启动器中打开「手机操控 OpenXR 应用」，可启用竖屏手柄并选择角色。默认双手模式下，单用手机时手机为右手，连接 CF20 后 CF20 为右手、手机为左手。「仅手机」固定手机为右手，「左右互换」在双手使用时将 CF20 分到左手。应用需绑定相应的 OpenXR 手部路径才能使用该手。
+- **第三方应用中的手机手柄**　在 Monado 的应用启动器中打开「手机操控 OpenXR 应用」，可启用竖屏手柄，并按左、右手分别选择设备：自动、关、手机、CF20 或 Huawei 6DoF 套件。连接 6DoF 套件时仍可按此选择混搭（例如左 CF20、右手机，或左手机、右套件）；未固定的手为自动时，套件连接期间用套件手柄，未连接时沿用原双手默认（单用手机时手机为右手，连接 CF20 后 CF20 为右手、手机为左手）。长按菜单中的「左右手互换」在已固定每手设备时同步交换固定值。应用需绑定相应的 OpenXR 手部路径才能使用该手。
 - 从桌面或启动器打开第三方 OpenXR 应用，当前会话开始后，手机显示竖屏控制面板。移动手机瞄准，手指在触摸板上滑动传递触点，轻点后松手发送一次确认，「菜单」发送菜单按键，「回正指向」将手机瞄准对齐头显。点「隐藏手柄」可恢复该应用的手机界面，下一次 OpenXR 会话会再次按设置显示。离开应用、结束会话或打开系统 USB 授权窗口时，面板释放手机输入。手机面板使用当前应用的窗口。
 - 3D 菜单是本项目实现的 OpenXR 客户端。华为 VR 桌面 `com.huawei.vrlauncherx` 11.1.0.337 的开源公告覆盖 APK 列出的第三方依赖。尚未找到华为桌面应用的公开源码或允许 fork 的授权。[样本与许可证核对](history/fold7-offline-launcher.md#华为-vr-桌面的源码与许可)
 
@@ -183,9 +183,11 @@ CV10 驱动使用 P40 Pro+ 原厂运行时实测的双眼投影参数。每眼�
 | **关闭超分辨率** | 初始设置。保留普通 OpenXR 的推荐尺寸和 Pocket XR 光学入口原有的每眼 1600×1600。 |
 | **华为默认中心密度** | 超分辨率预设。华为桌面和 VR 视频 High 档用 1280×1280 的独立中心纹理覆盖全视场投影范围的 0.4 倍。Monado 兼容普通双目提交，按等效密度请求每眼全视场 3200×3200。 |
 | **自定义超分辨率** | 设定每眼正方形画面的边长，范围 1600–3200 像素。标准 OpenXR 应用根据各自的规则采用推荐尺寸。Pocket XR CV10 光学模式会请求对应尺寸的源画面。 |
-| **启用增强渲染模式（中心锐化）** | 对应 `enableEnhancedRenderMode`，默认关闭，可与任一尺寸档位搭配。 |
+| **启用增强渲染模式（中心锐化）** | 对应 `enableEnhancedRenderMode`，默认开启，可与任一尺寸档位搭配。中心锐化与周围区域之间为平滑过渡，不会在视野中央形成圆形光晕边界；关闭后整幅画面使用普通采样。 |
 
 Pocket XR 光学入口从每眼 1600 提到 3200 时，源画面的像素数增至四倍。普通 OpenXR 多图层合成还受现有中间纹理尺寸限制。原版 Pocket XR 兼容入口和 Half SBS 来源沿用各自的捕获规格。当前新增档位和增强开关尚待构建及设备验证。[原厂档位和增强处理证据](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/docs/cv10-oem-rendering.md) · [Fold7 已知问题](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/docs/fold7-openxr-known-issues.md)
+
+需要定位黑屏或会话启动失败时，可在「设置 → 诊断」开启运行时日志录制：运行时进程的日志会轮转写入应用专属目录的 `logs/`（单文件约 4 MB、最多保留 4 个），开关状态会被记住，服务重启后自动续录；诊断页的「共享运行时日志」先让用户勾选要发的轮转文件，再发给所选应用，也可以直接用 ADB 拉取该目录。详见[主仓库使用说明](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/main/docs/cv10-controller-usage-20261213.md)。
 
 ### Pocket XR 四视图实验
 
@@ -201,7 +203,7 @@ Fold7 上的 CV10 Compute 合成使用同时支持图形和计算的 Vulkan 队�
 
 - **更多选项 → CV10 蓝牙手柄** 提供 CF20 的扫描、配对和输入诊断。系统提示时允许附近设备访问。
 - **第三方 OpenXR 应用中的 CF20 回正**　首次连接时，把手柄前端沿视线水平指向前方。没有保存过贴合校准的 CF20 会用头显的水平方向对齐右手的握持与瞄准姿态。游戏或影院内想调整正前方时，面向目标、手柄前指，长按手柄 Home 约一秒。运行时重设当前应用的 `LOCAL` 和 `LOCAL_FLOOR` 水平朝向，并对齐手柄；该次手柄偏移只在本次连接有效。使用 `STAGE` 的固定场地和应用自己锁定的内容有各自的坐标原点。3D 启动器内的相同长按由启动器处理，继续同时回正菜单与指针。
-- **扩展功能 → Huawei 6DoF Kit** 提供校准读取、Y8 双目、头部定位和左右手柄的实验入口。本地构建可内置校验后的原厂 ARM64 头显 SLAM、手柄追踪库和模型。界面保留手动导入。实时定位依然从所接套件读取标定值，完整 6DoF 尚待真机验收。[连接与校准流程](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/controller/README.md)
+- **扩展功能 → Huawei 6DoF Kit** 提供校准读取、Y8 双目、头部定位和左右手柄的实验入口。本地构建可内置校验后的原厂 ARM64 头显 SLAM、手柄追踪库和模型。界面保留手动导入。实时定位依然从所接套件读取标定值，完整 6DoF 尚待真机验收。两手都固定为非套件设备时，可用「无手柄时也启用 6DoF 追踪」开关（默认开启，手柄选项对话框与手机长按菜单中都有）继续只启用头部 6DoF 追踪。[连接与校准流程](https://github.com/RayforLoy/HUAWEI_CV10_EVO/blob/codex/cv10-phase1/controller/README.md)
 
 ## 原厂手机线
 
@@ -245,6 +247,8 @@ Windows 使用 JDK 17、Python 3、Android SDK Platform 35、Build Tools 34.0.0�
 
 自动模式下，手机单用时提供右手。收到 CF20 输入后，CF20 占右手，手机占左手。交换模式将 CF20 放到左手，手机维持右手。仅手机模式关闭 CF20 的输入和系统 Home 手势。两路设备独立运行，报告过期 250 ms 后会释放对应角色。运行中连接、断开或交换均通过 OpenXR 的交互配置变化通知客户端。6DoF 套件使用其原有左右手设备。
 
+在主菜单按手固定设备后，套件、CF20 与手机的设备同时存在，角色分配逐手按固定值选择；固定设备未在线时该手回退到其他可用设备，两手都明确设为关的除外。开关「无手柄时也启用 6DoF 追踪」（默认开启，位于手柄选项对话框和长按菜单）控制两手都固定为非套件设备时是否仍启用 6DoF 头部追踪；关闭且两手都排除套件时，头追踪回落到 USB IMU 的 3DoF 路径。左右手柄默认优先映射 Oculus Touch 交互配置（`/interaction_profiles/oculus/touch_controller`，左右手独立路径），只有应用未提供 Touch 绑定时才回退到设备原生配置或 Khronos Simple。首页「Device」页同时提供 CF20 按键分配和手机布局编辑的直达按钮，与「设置 → 输入」中的入口一致。
+
 支持 `XR_HUAWEI_controller_interaction` 的应用可绑定 Home、返回、音量、二值扳机、触控板按压与触摸、触控板 XY 以及握持和瞄准姿态。CF20 的简单手柄绑定继续将扳机或触控板确认合并为 `select/click`。CF20 固件的已核实协议只提供输入，此实现未声明可用的振动输出。手柄姿态的角速度由连续有效四元数转换到基准空间，以 rad/s 返回。首次采样、回正及跨越超过 100 ms 的间隔后，需要新的有效样本对。原始陀螺仪的轴向和刻度可使用 `Cv10Cf20Gyro` 的 DEBUG 日志对照。该日志按报告到达时间配对四元数和原厂 SDK 三轴刻度。
 
 手机触控板支持 OpenXR 核心 Google Daydream 交互配置 `/interaction_profiles/google/daydream_controller`。在手机所在手的 `/input/trackpad` 上读取 XY（右、上为正），`/touch` 表示接触，`/click` 表示轻点确认。`/input/select/click` 也接收轻点确认。只提供 Khronos simple 配置的应用继续使用原有 select、menu、grip 和 aim。手机和 CF20 各自报告实际输入，手机不提供 CF20 电量。
@@ -259,7 +263,7 @@ Windows 使用 JDK 17、Python 3、Android SDK Platform 35、Build Tools 34.0.0�
 
 CV10 初始设置沿用 Fold7 的验收配置，虚拟瞳距 71 mm、单眼渲染 2240×2240、开启中心锐化、眼镜亮度 4 档。Pocket XR 预览初始开启宽画布。已有用户设置优先，系统服务和权限按设备在首页授权。
 
-公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格局部 +Z 指向屏幕正面，+Y 指向手机顶边。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算。
+公开 APK 内置原创手机模型，机身为 73 × 149 mm，网格按设备坐标存储：局部 +Z 指向屏幕正面，+Y 指向手机顶边，不做烘焙旋转。竖握时模型顶部朝上、屏幕朝向使用者，屏幕平面与射线平行；平托时顶部顺着射线。手机模型保留实际俯仰与滚转，回正校准水平朝向。手机和 CF20 共用肩腕位置估算。
 
 应用同时启用 `XR_EXT_render_model` 与 `XR_EXT_interaction_render_model`，为左手和右手分别绑定动作，并调用 `xrSyncActions`。收到 `XrEventDataInteractionRenderModelsChangedEXT` 后重新枚举模型。用 `xrGetRenderModelPropertiesEXT` 取得当前会话的缓存 ID，再通过 `xrCreateRenderModelAssetEXT` 和 `xrGetRenderModelAssetDataEXT` 两次调用取得 GLB。各 GLB 有独立的缓存 UUID，模型使用静态网格，动画节点数为 0。请对每个模型调用 `xrGetRenderModelPoseTopLevelUserPathEXT` 识别左右手，并为它单独创建模型空间。角色交换或设备断开后，重新枚举的 ID 反映当前来源，旧模型空间不再定位。
 

@@ -47,13 +47,23 @@ final class Cv10KitHandParameters {
         params.putDouble(base + 0x188, imu.gyroBiasSigma);
         params.putDouble(base + 0x190, imu.accelNoiseSigma);
         params.putDouble(base + 0x198, imu.accelBiasSigma);
-        for (int i = 0; i < hand.ledPositions.length; i++) {
-            // Preserve the OEM model's LED indices, normals and bounding box.
-            putFloats(params, base + 0x1a8 + i * 0x1c, hand.ledPositions[i]);
+        if (hasLedPositions(hand.ledPositions)) {
+            for (int i = 0; i < hand.ledPositions.length; i++) {
+                // Preserve the OEM model's LED indices, normals and bounding box.
+                putFloats(params, base + 0x1a8 + i * 0x1c, hand.ledPositions[i]);
+            }
         }
         for (int i = 0; i < hand.imuToHandle.length; i++) {
             params.putDouble(base + 0x810 + i * Double.BYTES, hand.imuToHandle[i]);
         }
+    }
+
+    private static boolean hasLedPositions(double[][] positions) {
+        // Some controllers store an all-zero LED block and rely on the factory template.
+        for (double[] position : positions) {
+            if (position[0] != 0 || position[1] != 0 || position[2] != 0) return true;
+        }
+        return false;
     }
 
     private static void putSensor(ByteBuffer params, int offset, double[] scale, double[] misalignment, double[] bias)

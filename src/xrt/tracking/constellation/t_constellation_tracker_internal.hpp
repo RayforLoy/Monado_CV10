@@ -197,6 +197,11 @@ public: // Methods
 	setupDebugTracking(void *root);
 };
 
+/*!
+ * A single camera of the tracker.
+ *
+ * Unmovable and uncopyable, since the pointers we pass out to the frame graph need to be stable.
+ */
 struct Camera : util::BlobSinkBase<Camera>
 {
 public: // Fields
@@ -264,14 +269,6 @@ public: // Methods (t_constellation_tracker.cpp)
 	       uint32_t index);
 
 	~Camera();
-
-	// Delete all copy/move ctors, since the pointers we pass out need to be stable
-	Camera(const Camera &) = delete;
-	Camera(Camera &&) = delete;
-	Camera &
-	operator=(const Camera &) = delete;
-	Camera &
-	operator=(Camera &&) = delete;
 
 	std::optional<xrt_pose>
 	getWorldPose(timepoint_ns when_ns);
@@ -353,6 +350,11 @@ public: // Methods
 	DeviceLastPose(xrt_pose Txr_world_device, xrt_pose Tcv_cam_device, timepoint_ns timestamp_ns);
 };
 
+/*!
+ * A single tracked device.
+ *
+ * Unmovable and uncopyable, since the pointers we pass out (e.g. the IMU sink) need to be stable.
+ */
 struct Device : public util::ImuSinkBase<Device>
 {
 public: // Fields
@@ -388,7 +390,7 @@ public: // Fields
 		{
 			//! The latest sequence ID this device was seen at.
 			std::optional<int64_t> last_seen_sequence_id{std::nullopt};
-		} per_camera[XRT_CONSTELLATION_MAX_TRACKING_MOSAICS * XRT_TRACKING_MAX_CAMS];
+		} per_camera[XRT_CONSTELLATION_MAX_TRACKING_MOSAICS * XRT_TRACKING_MAX_FRAME_SOURCES];
 	} locked_data;
 	// clang-format on
 
@@ -400,19 +402,17 @@ public: // Methods
 
 	~Device();
 
-	// Delete move constructors
-	Device(const Device &) = delete;
-	Device(Device &&) = delete;
-	Device &
-	operator=(const Device &) = delete;
-	Device &
-	operator=(Device &&) = delete;
-
 	//! @note The interface expects non-const but we don't need to mutate it, it's source-compatible
 	void
 	pushImu(const xrt_imu_sample &sample);
 };
 
+/*!
+ * The constellation tracker itself.
+ *
+ * Unmovable and uncopyable, since the pointers we return (e.g. the frame node and the cameras' back-pointers) need
+ * to be stable.
+ */
 struct ConstellationTracker : public util::FrameNodeBase<ConstellationTracker>
 {
 public: // Fields
@@ -439,7 +439,10 @@ public: // Fields
 	std::unique_ptr<DataRecorder> data_recorder{};
 
 	mutable os::Mutex rig_calibration_lock{};
+	//! Always running, woken to run the optimize once the data is ready. Unused in deterministic mode.
 	os_thread_helper rig_calibration_thread{};
+	//! Set to wake @ref rig_calibration_thread, protected by its mutex.
+	bool rig_calibration_wake_pending{false};
 	bool running_calibration{false};
 	std::unique_ptr<rig_calibration::RigCalibration> rig_calibration{};
 
@@ -465,18 +468,14 @@ public: // Methods
 
 	~ConstellationTracker();
 
-	// Delete all copy/move ctors, since the pointers we return need to be stable
-	ConstellationTracker(const ConstellationTracker &) = delete;
-	ConstellationTracker(ConstellationTracker &&) = delete;
-	ConstellationTracker &
-	operator=(const ConstellationTracker &) = delete;
-	ConstellationTracker &
-	operator=(ConstellationTracker &&) = delete;
-
 	bool
 	needSensorCalibration();
 
-	bool
+	/*!
+	 * Starts collecting if needed, and once there's enough data stops and runs the optimize. That is inline in
+	 * deterministic mode, otherwise on @ref rig_calibration_thread. Must be called with @ref device_lock held.
+	 */
+	void
 	checkSensorCalibration();
 
 	void

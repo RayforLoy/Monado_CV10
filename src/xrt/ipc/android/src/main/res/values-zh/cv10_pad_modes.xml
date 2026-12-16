@@ -5,6 +5,7 @@
     <string name="pad_xbox">Xbox 手柄</string>
     <string name="pad_pc">Windows XInput · 已配对电脑</string>
     <string name="pad_close">关闭手机手柄</string>
+    <string name="pad_swap_hands">左右手互换</string>
     <string name="pad_resume">继续使用</string>
     <string name="pad_sleep">手机手柄已关闭</string>
     <string name="pad_wake">双击屏幕中央恢复</string>
@@ -15,4 +16,11 @@
     <string name="pad_try_back">使用系统返回手势或返回键，可重新打开编辑菜单。</string>
     <string name="pad_finish_try">结束试用</string>
     <string name="pad_restore_control">恢复控制</string>
+    <string name="pad_phone_left">手机手柄：左手</string>
+    <string name="pad_phone_right">手机手柄：右手</string>
+    <string name="pad_phone_off">手机手柄：关</string>
+    <string name="pad_off_hint">长按打开控制菜单</string>
+    <string name="pad_sixdof_no_controllers">无手柄时也启用6DoF追踪</string>
+    <string name="pad_capture">截屏头显</string>
+    <string name="pad_screen_off">熄屏</string>
 </resources>

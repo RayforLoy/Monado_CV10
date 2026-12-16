@@ -144,11 +144,18 @@ cv10_phone_arm_apply(struct cv10_arm_model *model,
 	const struct xrt_quat body = grip->pose.orientation;
 	if (aims_from_top_edge) {
 		// Rotate controller forward (-Z) to the phone's top edge (+Y) in display coordinates.
+		// Keep this rotation in the returned grip orientation (instead of
+		// restoring the raw body orientation) so the grip frame matches the
+		// aim/Touch grip convention: grip-based models then sit upright
+		// instead of pitched 90 degrees forward. The arm model below only
+		// reads the orientation to place the wrist; it does not change it.
 		const struct xrt_quat forward_to_top = {0.70710678f, 0, 0, 0.70710678f};
 		math_quat_rotate(&body, &forward_to_top, &grip->pose.orientation);
 	}
 	cv10_arm_model_apply(model, sample_ns, head, right, grip);
-	grip->pose.orientation = body;
+	if (!aims_from_top_edge) {
+		grip->pose.orientation = body;
+	}
 }
 
 void
@@ -164,12 +171,16 @@ void
 cv10_controller_aim_apply(struct xrt_space_relation *aim,
                           const struct xrt_quat *grip_orientation,
                           bool phone,
+                          bool phone_aims_from_top_edge,
                           float pitch_degrees)
 {
 	if ((aim->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT) != 0) {
 		if (phone) {
 			// Top center of the Touch surface in generate_phone_model.py, in model coordinates.
-			const struct xrt_vec3 screen_top = {0, 0.064f, 0.0045f};
+			// When aiming from the top edge the grip frame is rotated into the
+			// aim frame, so the same offset expressed there is (0, 0.0045, -0.064).
+			const struct xrt_vec3 screen_top = phone_aims_from_top_edge ? (struct xrt_vec3){0, 0.0045f, -0.064f}
+			                                                             : (struct xrt_vec3){0, 0.064f, 0.0045f};
 			struct xrt_vec3 offset;
 			math_quat_rotate_vec3(grip_orientation, &screen_top, &offset);
 			math_vec3_accum(&offset, &aim->pose.position);

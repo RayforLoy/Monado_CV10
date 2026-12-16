@@ -157,8 +157,10 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
         final int rotation = decor().getDisplay().getRotation() == Surface.ROTATION_180
                 ? Surface.ROTATION_180 : Surface.ROTATION_0;
         final boolean customSurface = owner instanceof Cv10PhonePadSurface;
-        final boolean preferOverlay = owner instanceof NativeActivity &&
-                decor().getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY;
+        // Wolvic and other OpenXR hosts do not reliably deliver touch events to
+        // views attached to their decor. Always let the runtime own the input
+        // window on the default display so the pad receives touch and buttons.
+        final boolean preferOverlay = decor().getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY;
         worker.execute(() -> {
             int result;
             int[] layout = null;
@@ -218,6 +220,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                         setTouch(active, x, y, edge);
                     }
                     @Override public void recenter() { send(remote::recenter); }
+                    @Override public void swapHands() { send(remote::swapHands); }
                     @Override public void screenshot() { send(remote::screenshot); }
                     @Override public boolean paired() { return pcAvailable; }
                     @Override public void gamepad(int mode, int[] state) { send(() -> remote.gamepad(mode,state)); }

@@ -31,6 +31,8 @@ final class Cv10PhonePadOverlay {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
     private Cv10PhonePadView view;
+    private Display display;
+    private boolean wanted;
     private final Runnable refresh = this::refreshLayout;
 
     private Cv10PhonePadLayout currentLayout() {
@@ -38,8 +40,15 @@ final class Cv10PhonePadOverlay {
     }
 
     private void refreshLayout() {
-        if (view == null) return;
-        view.setControlLayout(currentLayout());
+        if (!wanted) {
+            if (view != null) remove();
+            return;
+        }
+        if (view == null && display != null) attach(display);
+        if (view != null) {
+            view.setControlLayout(currentLayout());
+            view.setPhoneAvailable(Cv10ControllerRoles.phonePadAvailable(context));
+        }
         ui.postDelayed(refresh, 350);
     }
 
@@ -56,13 +65,21 @@ final class Cv10PhonePadOverlay {
 
     boolean show() {
         if (Build.VERSION.SDK_INT < 30 || !Settings.canDrawOverlays(context)) return false;
-        Display display = context.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        this.display = context.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         if (display == null) return false;
-        ui.post(() -> attach(display));
+        wanted = true;
+        ui.removeCallbacks(refresh);
+        ui.post(refresh);
         return true;
     }
 
-    void hide() { ui.post(this::remove); }
+    void hide() {
+        wanted = false;
+        ui.post(() -> {
+            ui.removeCallbacks(refresh);
+            remove();
+        });
+    }
 
     private void attach(Display display) {
         if (view != null) return;
@@ -85,6 +102,39 @@ final class Cv10PhonePadOverlay {
                             host.touch(owner, active, x, y);
                         }
                         @Override public void recenter() { host.recenter(owner); }
+                        @Override public void swapHands() {
+                            Cv10ControllerRoles.swapHands(context);
+                            Log.i(TAG, "Phone controller hands swapped, phoneIsRight=" +
+                                    Cv10ControllerRoles.phoneIsRight(context));
+                        }
+                        @Override public boolean canSwitchPhone() { return true; }
+                        @Override public boolean canSixDofToggle() { return true; }
+                        @Override public boolean sixDofWithoutControllers() {
+                            return Cv10ControllerRoles.sixDofWithoutControllers(context);
+                        }
+                        @Override public void setSixDofWithoutControllers(boolean value) {
+                            owner.setSixDofWithoutControllers(value);
+                        }
+                        @Override public void switchPhone(int hand) {
+                            owner.switchPhone(hand);
+                            if (view != null) {
+                                view.setPhoneAvailable(Cv10ControllerRoles.phonePadAvailable(context));
+                            }
+                        }
+                        @Override public boolean canScreenOff() { return true; }
+                        @Override public void setScreenOff(boolean off) {
+                            if (view == null || windowManager == null) return;
+                            ui.post(() -> {
+                                try {
+                                    WindowManager.LayoutParams lp =
+                                            (WindowManager.LayoutParams) view.getLayoutParams();
+                                    lp.screenBrightness = off ? 0f : Cv10PhonePadBrightness.PAD_BRIGHTNESS;
+                                    windowManager.updateViewLayout(view, lp);
+                                } catch (RuntimeException e) {
+                                    Log.w(TAG, "Cannot set screen brightness", e);
+                                }
+                            });
+                        }
                         @Override public void screenshot() { screenshot.run(); }
                         @Override public int recordingLabel() {
                             return Cv10VrRecording.buttonEnabled() ? Cv10VrRecording.buttonLabel() : 0;
@@ -109,6 +159,7 @@ final class Cv10PhonePadOverlay {
             windowManager = manager;
             view = panel;
             panel.restoreMode(owner.currentMode());
+            panel.setPhoneAvailable(Cv10ControllerRoles.phonePadAvailable(context));
             panel.setSuspended(suspended.getAsBoolean());
             ui.postDelayed(refresh, 350);
             Log.i(TAG, "Controller added to the phone display");
@@ -121,7 +172,6 @@ final class Cv10PhonePadOverlay {
 
     private void remove() {
         if (view == null) return;
-        ui.removeCallbacks(refresh);
         windowManager.removeViewImmediate(view);
         view = null;
         windowManager = null;

@@ -182,7 +182,17 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 	U_ZERO(info);
 
 	const bool cv10_phone = dev->name == XRT_DEVICE_CV10_PHONE;
-	const bool cv10 = cv10_phone || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER;
+	// The 6DoF kit hands are created as XRT_DEVICE_SIMPLE_CONTROLLER (see
+	// cv10_kit_controller_create): they expose the native Simple grip/aim poses and the
+	// Simple controller button set, but no Huawei-specific profile. Without including them
+	// here the resolver skips both native-profile attempts below, every suggested binding
+	// ends in "No rebinding or fallback", xrSyncActions leaves the grip/aim actions
+	// inactive, ALVR never locates the spaces and SteamVR draws grey controllers.
+	const bool cv10_kit = dev->name == XRT_DEVICE_CV10_KIT ||
+	                      (dev->name == XRT_DEVICE_SIMPLE_CONTROLLER &&
+	                       strstr(dev->str, "Huawei CV10 6DoF") != NULL);
+	const bool cv10 = cv10_phone || cv10_kit || dev->name == XRT_DEVICE_HUAWEI_CONTROLLER ||
+	                  dev->name == XRT_DEVICE_SIMPLE_CONTROLLER;
 
 	// We are overriding the device name with a different one.
 	if (override_device_name != XRT_DEVICE_INVALID && override_device_name != dev->name) {
@@ -190,6 +200,7 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 		const bool native_override = cv10 &&
 		    (override_device_name == XRT_DEVICE_TOUCH_CONTROLLER ||
 		     override_device_name == XRT_DEVICE_SIMPLE_CONTROLLER ||
+		     (cv10_kit && override_device_name == XRT_DEVICE_GENERIC_CONTROLLER) ||
 		     (cv10_phone && (override_device_name == XRT_DEVICE_HUAWEI_CONTROLLER ||
 		                     override_device_name == XRT_DEVICE_DAYDREAM)));
 		if ((native_override &&
@@ -199,6 +210,19 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 			return;
 		}
 		oxr_slog(slog, "\n\t\t\t\tOverride failed");
+	}
+
+	// CV10 controllers default to the Oculus Touch profile when the
+	// application supplied those bindings, instead of the generic Simple
+	// controller profile: Touch gives handed sources (separate left/right
+	// paths and inputs) and clients then see handed Touch sources instead
+	// of generic WebXR ones. The kit hands keep the SIMPLE_CONTROLLER
+	// device name, so without this the native-name attempt below would
+	// resolve Simple before Touch is ever tried. Native Huawei/Daydream
+	// bindings and Simple remain fallbacks when no Touch bindings exist.
+	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
+	                                        subaction_path, info)) {
+		return;
 	}
 
 	if (try_resolve_native_profile(slog, registry, suggested_profiles, dev->name, subaction_path, info)) {
@@ -213,15 +237,18 @@ oxr_resolver_populate_profile(struct oxr_logger *log,
 		return;
 	}
 
-	// Prefer the CV10 controllers' native Simple poses and actions to compatibility rebindings.
-	if (cv10 &&
-	    try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_SIMPLE_CONTROLLER, subaction_path,
-	                               info)) {
+	// Use a full generic binding when offered before falling back to Simple.
+	if (cv10_kit && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_GENERIC_CONTROLLER,
+	                                            subaction_path, info)) {
 		return;
 	}
 
-	if (cv10 && try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_TOUCH_CONTROLLER,
-	                                        subaction_path, info)) {
+	// Touch was already tried first above; Simple is the fallback before
+	// compatibility rebindings so the native poses still resolve for
+	// Simple-only clients.
+	if (cv10 &&
+	    try_resolve_native_profile(slog, registry, suggested_profiles, XRT_DEVICE_SIMPLE_CONTROLLER, subaction_path,
+	                               info)) {
 		return;
 	}
 

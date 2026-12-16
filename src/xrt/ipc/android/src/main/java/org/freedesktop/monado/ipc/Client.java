@@ -268,12 +268,22 @@ public class Client implements ServiceConnection {
                                 }
                             } catch (RemoteException e) {
                                 e.printStackTrace();
+                            } catch (Throwable t) {
+                                Log.w(TAG, "MonadoView attach failed, continuing: " + t);
                             }
 
                             if (activity != null) {
-                                systemUiController =
-                                        new SystemUiController(activity.getWindow().getDecorView());
-                                systemUiController.hide();
+                                try {
+                                    systemUiController =
+                                            new SystemUiController(activity.getWindow().getDecorView());
+                                    systemUiController.hide();
+                                } catch (Throwable t) {
+                                    // Runtime classes compiled against a newer
+                                    // Kotlin stdlib than the host app ships can
+                                    // throw NoSuchMethodError here; hiding the
+                                    // system UI is cosmetic, never fatal.
+                                    Log.w(TAG, "SystemUiController unavailable, skipping: " + t);
+                                }
                             }
                         })
                 .start();
@@ -286,13 +296,26 @@ public class Client implements ServiceConnection {
             ours = fds[0];
             theirs = fds[1];
             if (context_ instanceof Activity && isCv10RuntimePackage(packageName)
+                    && runtimePackageContext != null
+                    && packageName.equals(runtimePackageContext.getPackageName())
                     && (!packageName.equals(context_.getPackageName()) || context_ instanceof Cv10PhonePadSurface)
                     && MonadoView.canPresentOnCv10(context_)) {
                 ICv10PhonePad remote = monado.connectWithPhonePad(theirs, phoneLife);
                 if (remote != null) {
                     synchronized (this) {
-                        if (closed) remote.close();
-                        else phonePad = new Cv10ClientPhonePad((Activity) context_, runtimePackageContext, remote);
+                        if (closed) {
+                            remote.close();
+                        } else {
+                            try {
+                                phonePad = new Cv10ClientPhonePad((Activity) context_, runtimePackageContext, remote);
+                            } catch (Throwable t) {
+                                // Host-app classpath may lack newer Kotlin
+                                // stdlib methods the runtime classes were
+                                // compiled against; run without phone pad.
+                                Log.w(TAG, "Phone pad unavailable, continuing without it: " + t);
+                                phonePad = null;
+                            }
+                        }
                     }
                 }
             } else {
@@ -359,12 +382,23 @@ public class Client implements ServiceConnection {
                             packageName,
                             Context.CONTEXT_IGNORE_SECURITY | Context.CONTEXT_INCLUDE_CODE);
         } catch (PackageManager.NameNotFoundException e) {
-            e.printStackTrace();
-            Log.e(TAG, "bind: Could not find package " + packageName);
-            return false;
+            // Clients without <queries> entries for the runtime package
+            // (Android package visibility) land here even though the
+            // runtime is installed. Fall back to the app context and
+            // let the explicit-package bindService below try anyway;
+            // features needing runtime resources check the package name.
+            Log.w(TAG, "bind: runtime package not visible, using app context: " + packageName);
+            runtimePackageContext = context;
         }
 
         Intent intent = new Intent(BuildConfig.SERVICE_ACTION).setPackage(packageName);
+        if (runtimePackageContext == context && !packageName.equals(context.getPackageName())) {
+            // Package-invisible fallback: bind by explicit component,
+            // which Android delivers to exported services regardless of
+            // <queries> visibility (implicit resolution is filtered).
+            intent.setComponent(
+                    new ComponentName(packageName, "org.freedesktop.monado.ipc.MonadoService"));
+        }
         runtimeWakeEnabled = Build.VERSION.SDK_INT >= 36
                 && "samsung".equalsIgnoreCase(Build.MANUFACTURER)
                 && isCv10RuntimePackage(packageName)

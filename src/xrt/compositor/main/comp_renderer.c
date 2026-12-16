@@ -290,11 +290,9 @@ calc_scanout_compensation_ns(struct comp_renderer *r)
 		return 0;
 	}
 
+	struct xrt_device_compositor_mode mode = {.frame_interval_ns = r->c->frame_interval_ns};
 	struct xrt_device_compositor_info device_compositor_info = {0};
-	xrt_result_t xret = xrt_device_get_compositor_info( //
-	    xdev,                                           //
-	    &r->c->xdev_compositor_mode,                    //
-	    &device_compositor_info);                       //
+	xrt_result_t xret = xrt_device_get_compositor_info(xdev, &mode, &device_compositor_info);
 
 	if (xret != XRT_SUCCESS) {
 		COMP_WARN(r->c, "xrt_device_get_compositor_info failed, assuming 0 scanout time");
@@ -1156,7 +1154,9 @@ comp_renderer_draw(struct comp_renderer *r)
 	// Hardcoded for now.
 	const uint32_t view_count = c->nr.view_count;
 #ifdef XRT_OS_ANDROID
-	c->nr.enable_enhanced_render_mode = c->is_cv10 && android_globals_get_cv10_enhanced_render_mode();
+	// Disabled for CV10: the radial center-sharpen pass creates a visible
+	// water-ring halo on flat browser and application surfaces.
+	c->nr.enable_enhanced_render_mode = false;
 #endif
 	enum comp_target_fov_source fov_source = COMP_TARGET_FOV_SOURCE_DISTORTION;
 

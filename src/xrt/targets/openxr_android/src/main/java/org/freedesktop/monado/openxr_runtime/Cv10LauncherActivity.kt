@@ -18,6 +18,7 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.Spinner
 import org.freedesktop.monado.auxiliary.Cv10ControllerRoles
 import android.widget.ListView
 import android.widget.SearchView
@@ -129,27 +130,73 @@ class Cv10LauncherActivity : Activity() {
 }
 
 internal fun Activity.showPhoneRoles() {
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val enabled = CheckBox(this).apply {
-            setText(R.string.cv10_phone_show)
-            isChecked = Cv10ControllerRoles.enabled(this@showPhoneRoles)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val margin = (20 * resources.displayMetrics.density).toInt()
+            setPadding(margin, (12 * resources.displayMetrics.density).toInt(), margin, 0)
         }
-        panel.addView(enabled)
-        val roles = RadioGroup(this)
-        val choices = listOf(R.string.cv10_role_auto,R.string.cv10_role_phone,R.string.cv10_role_swap)
-        val selected = Cv10ControllerRoles.storedMode(this)
-        choices.forEachIndexed { index, label ->
-            val button = RadioButton(this).apply { id = View.generateViewId(); setText(label) }
-            roles.addView(button)
-            if (index == selected) roles.check(button.id)
+        // Spinner order: Automatic, Off, Phone, CF20, 6DoF kit. Stored values map -1/0/1/2/3.
+        val choices = listOf(
+            R.string.cv10_hand_auto to Cv10ControllerRoles.DEVICE_AUTO,
+            R.string.cv10_hand_off to Cv10ControllerRoles.DEVICE_NONE,
+            R.string.cv10_hand_phone to Cv10ControllerRoles.DEVICE_PHONE,
+            R.string.cv10_hand_cf20 to Cv10ControllerRoles.DEVICE_CF20,
+            R.string.cv10_hand_kit to Cv10ControllerRoles.DEVICE_KIT
+        )
+        fun handSpinner(labelRes: Int, stored: Int): Spinner {
+            panel.addView(TextView(this).apply {
+                setText(labelRes); textSize = 16f
+                setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, (4 * resources.displayMetrics.density).toInt())
+            })
+            val spinner = Spinner(this)
+            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+                choices.map { getString(it.first) }.toTypedArray())
+            spinner.setSelection(choices.indexOfFirst { it.second == stored }.coerceAtLeast(0))
+            panel.addView(spinner)
+            return spinner
         }
-        panel.addView(roles)
+        val left = handSpinner(R.string.cv10_phone_left, Cv10ControllerRoles.storedLeftDevice(this))
+        val right = handSpinner(R.string.cv10_phone_right, Cv10ControllerRoles.storedRightDevice(this))
+        val preview = TextView(this).apply {
+            setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
+        }
+        panel.addView(preview)
+        val sixDofNoControllers = CheckBox(this).apply {
+            text = getString(R.string.cv10_sixdof_no_controllers)
+            isChecked = Cv10ControllerRoles.sixDofWithoutControllers(this@showPhoneRoles)
+            setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
+        }
+        panel.addView(sixDofNoControllers)
+        fun updatePreview() {
+            preview.text = getString(R.string.cv10_phone_preview,
+                getString(R.string.cv10_phone_left) + ": " + getString(choices[left.selectedItemPosition].first) +
+                    " · " + getString(R.string.cv10_phone_right) + ": " + getString(choices[right.selectedItemPosition].first))
+        }
+        left.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = updatePreview()
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        right.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = updatePreview()
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+        updatePreview()
         AlertDialog.Builder(this).setTitle(R.string.cv10_phone_start).setView(panel)
             .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val index = roles.indexOfChild(roles.findViewById(roles.checkedRadioButtonId))
-                Cv10ControllerRoles.save(this, enabled.isChecked, index)
-                if (enabled.isChecked && !android.provider.Settings.canDrawOverlays(this)) openOverlaySettings()
+            .setPositiveButton(R.string.cv10_save) { _, _ ->
+                val leftDevice = choices[left.selectedItemPosition].second
+                val rightDevice = choices[right.selectedItemPosition].second
+                // The dropdowns replace the old show/hide toggle: the phone is in the
+                // arrangement unless both hands settle on an explicit non-phone
+                // device (Off/CF20/kit) with no Automatic side left to fall back.
+                val phoneEnabled = leftDevice == Cv10ControllerRoles.DEVICE_AUTO ||
+                    rightDevice == Cv10ControllerRoles.DEVICE_AUTO ||
+                    leftDevice == Cv10ControllerRoles.DEVICE_PHONE ||
+                    rightDevice == Cv10ControllerRoles.DEVICE_PHONE
+                Cv10ControllerRoles.saveHandDevices(this, phoneEnabled, leftDevice, rightDevice)
+                Cv10ControllerRoles.setSixDofWithoutControllers(this, sixDofNoControllers.isChecked)
+                Toast.makeText(this, R.string.cv10_phone_saved, Toast.LENGTH_SHORT).show()
+                if (phoneEnabled && !android.provider.Settings.canDrawOverlays(this)) openOverlaySettings()
             }.show()
     }
 

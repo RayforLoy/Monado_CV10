@@ -30,4 +30,5 @@ interface IMonado {
     boolean canDrawOverOtherApps();
     ParcelFileDescriptor getCv10ControllerModel();
     ICv10PhonePad connectWithPhonePad(in ParcelFileDescriptor fd, IBinder clientLife);
+    ICv10PhonePad connectPhonePad(IBinder clientLife);
 }
