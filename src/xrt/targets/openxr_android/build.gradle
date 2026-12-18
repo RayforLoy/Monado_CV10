@@ -240,6 +240,9 @@ android {
             if (project.pythonBinary != null) {
                 println "Path to Python 3 explicitly specified: ${project.pythonBinary}"
                 cmake.arguments "-DPYTHON_EXECUTABLE=${project.pythonBinary}"
+                // CMakeLists.txt resolves Python via find_package(Python3) (>= 3.10 needed
+                // for PEP 604 type hints in generate_openxr_runtime_manifest.py).
+                cmake.arguments "-DPython3_EXECUTABLE=${project.pythonBinary}"
             }
         }
 

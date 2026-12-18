@@ -20,6 +20,7 @@
 #include "android_prober.h"
 #include "cv10_controller.h"
 #include "cv10_device.h"
+#include "cv10_hand.h"
 
 
 
@@ -83,6 +84,16 @@ android_prober_autoprobe(struct xrt_auto_prober *xap,
 		if (left) out_xdevs[count++] = left;
 		if (right) out_xdevs[count++] = right;
 		return count;
+	}
+    if (cv10_hand_requested()) {
+		// Bare-hand input takes over the CF20/phone role while the hand
+		// tracking service is running; fall back to the wired controllers
+		// when the device cannot be created.
+		struct xrt_device *hand = cv10_hand_device_create(out_xdevs[0]);
+		if (hand) {
+			out_xdevs[count++] = hand;
+			return count;
+		}
 	}
 	struct xrt_device *cf20 = cv10_controller_create(out_xdevs[0], false);
 	struct xrt_device *phone = cv10_controller_create(out_xdevs[0], true);

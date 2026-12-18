@@ -23,9 +23,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.AtomicFile;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -52,9 +59,10 @@ public final class Cv10KitActivity extends Activity {
     private UsbManager usb;
     private TextView inventory, hidStatus, cameraStatus, slamStatus;
     private TextView trackingStatus;
+    private TextView handStatus;
     private String permissionAction;
     private UsbDevice waitingForUsb;
-    private enum HidAction { SAMPLE, CALIBRATION, HEAD_SLAM, OPENXR, OPENXR_KIT }
+    private enum HidAction { SAMPLE, CALIBRATION, HEAD_SLAM, OPENXR, OPENXR_KIT, HAND }
     private HidAction requestedHid;
     private Thread hidWorker;
     private Cv10KitCamera camera;
@@ -69,6 +77,7 @@ public final class Cv10KitActivity extends Activity {
         @Override
         public void run() {
             trackingStatus.setText(Cv10KitTrackingService.status());
+            if (handStatus != null) handStatus.setText(Cv10HandTrackingService.status());
             main.postDelayed(this, 500);
         }
     };
@@ -135,6 +144,13 @@ public final class Cv10KitActivity extends Activity {
                     () -> stopService(new Intent(this, Cv10KitTrackingService.class)));
             trackingStatus = addOutput(content);
         }
+        if (Cv10HandTrackingService.available(this)) {
+            addButton(content, "Start bare-hand tracking · 启用裸手追踪", () -> requestHid(HidAction.HAND));
+            addButton(content, "Stop bare-hand tracking · 停止裸手追踪",
+                    () -> stopService(new Intent(this, Cv10HandTrackingService.class)));
+            handStatus = addOutput(content);
+            addGestureSettings(content);
+        }
         if (Cv10KitSlam.available(this)) slamStatus.setText("Huawei SLAM module available · 原厂 SLAM 模块已就绪");
         refresh();
     }
@@ -151,6 +167,62 @@ public final class Cv10KitActivity extends Activity {
         view.setTextIsSelectable(true);
         layout.addView(view);
         return view;
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * Per-gesture shortcut mapping: one row per static gesture with an enable switch and an
+     * action spinner. Edits are saved immediately and picked up by cv10_hand.c within 500 ms.
+     */
+    private void addGestureSettings(LinearLayout content) {
+        TextView title = new TextView(this);
+        title.setText("Gesture shortcuts · 手势快捷动作（保持约 0.45 秒触发，修改后立即生效）");
+        title.setPadding(0, dp(12), 0, dp(4));
+        content.addView(title);
+        for (final int gesture : Cv10HandGestureConfig.gestures()) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(2), 0, dp(2));
+            TextView label = new TextView(this);
+            label.setText(Cv10HandGestureConfig.gestureLabel(gesture));
+            label.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+            final Switch toggle = new Switch(this);
+            toggle.setChecked(Cv10HandGestureConfig.enabled(this, gesture));
+            final Spinner spinner = new Spinner(this);
+            ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                    android.R.layout.simple_spinner_item, Cv10HandGestureConfig.ACTION_LABELS);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            spinner.setAdapter(adapter);
+            spinner.setSelection(Cv10HandGestureConfig.action(this, gesture) - 1, false);
+            spinner.setEnabled(toggle.isChecked());
+            spinner.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+            spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    Cv10HandGestureConfig.save(Cv10KitActivity.this, gesture, toggle.isChecked(), position + 1);
+                }
+
+                @Override
+                public void onNothingSelected(AdapterView<?> parent) {}
+            });
+            toggle.setOnCheckedChangeListener((button, checked) -> {
+                spinner.setEnabled(checked);
+                Cv10HandGestureConfig.save(Cv10KitActivity.this, gesture, checked,
+                        spinner.getSelectedItemPosition() + 1);
+            });
+            row.addView(label);
+            row.addView(toggle);
+            row.addView(spinner);
+            content.addView(row);
+        }
+        addButton(content, "Reset gesture shortcuts · 重置手势映射", () -> {
+            Cv10HandGestureConfig.reset(this);
+            recreate();
+        });
     }
 
     private UsbDevice findKit() {
@@ -195,7 +267,15 @@ public final class Cv10KitActivity extends Activity {
 
     private void requestHid(HidAction operation) {
         if (hidWorker != null || waitingForUsb != null) return;
-        if (Cv10KitTrackingService.busy()) {
+        if (operation == HidAction.HAND && Cv10HandTrackingService.busy()) {
+            hidStatus.setText("Bare-hand tracking is already running.");
+            return;
+        }
+        if (operation == HidAction.HAND && Cv10KitTrackingService.busy()) {
+            hidStatus.setText("Stop the 6DoF locator tracking before starting bare-hand tracking.");
+            return;
+        }
+        if (Cv10KitTrackingService.busy() && operation != HidAction.HAND) {
             hidStatus.setText("OpenXR locator tracking is using the HID interface.");
             return;
         }
@@ -221,7 +301,7 @@ public final class Cv10KitActivity extends Activity {
             hasVideo |= kit.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO;
         }
         if ((operation == HidAction.HEAD_SLAM || operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT ||
-                hasVideo && Build.VERSION.SDK_INT >= 28) &&
+                operation == HidAction.HAND || hasVideo && Build.VERSION.SDK_INT >= 28) &&
                 checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.CAMERA}, USB_CAMERA_PERMISSION);
             return;
@@ -244,6 +324,16 @@ public final class Cv10KitActivity extends Activity {
 
     private void beginHid(UsbDevice device, HidAction operation) {
         if (hidWorker != null) return;
+        if (operation == HidAction.HAND) {
+            try {
+                startForegroundService(new Intent(this, Cv10HandTrackingService.class)
+                        .putExtra(UsbManager.EXTRA_DEVICE, device));
+                hidStatus.setText("");
+            } catch (RuntimeException failure) {
+                hidStatus.setText("Could not start bare-hand tracking: " + failure.getMessage());
+            }
+            return;
+        }
         if (operation == HidAction.OPENXR || operation == HidAction.OPENXR_KIT) {
             try {
                 startForegroundService(new Intent(this, Cv10KitTrackingService.class)
@@ -699,7 +789,7 @@ public final class Cv10KitActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (trackingStatus != null) main.post(refreshTracking);
+        if (trackingStatus != null || handStatus != null) main.post(refreshTracking);
     }
 
     @Override

@@ -4,6 +4,7 @@
 #include <stdbool.h>
 
 #define CV10_KIT_TRACKING_SERVICE "org.freedesktop.monado.openxr_runtime.Cv10KitTrackingService"
+#define CV10_HAND_TRACKING_SERVICE "org.freedesktop.monado.openxr_runtime.Cv10HandTrackingService"
 
 struct xrt_device;
 struct xrt_device *

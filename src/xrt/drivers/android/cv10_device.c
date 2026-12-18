@@ -219,7 +219,10 @@ cv10_worker(void *ptr)
 		if (mapped <= last_mapped) mapped = last_mapped + 1;
 		const struct xrt_vec3 accel = {values[0], values[1], values[2]};
 		const struct xrt_vec3 gyro = {values[3], values[4], values[5]};
-		m_imu_3dof_update(&d->fusion, sample_ns, &accel, &gyro);
+		// Feed the filter the monotonic mapped timestamp: a device clock reset
+		// would otherwise move the internal filter FIFO backwards and trip its
+		// ordering assertion after m_imu_3dof_reset.
+		m_imu_3dof_update(&d->fusion, (uint64_t)mapped, &accel, &gyro);
 		struct xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
 		rel.pose.orientation = d->fusion.rot;
 		math_quat_rotate_vec3(&rel.pose.orientation, &gyro, &rel.angular_velocity);

@@ -121,6 +121,11 @@
             android:exported="false"
             android:foregroundServiceType="camera" />
 
+        <service
+            android:name=".Cv10HandTrackingService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+
         <activity
             android:name=".Cv10SpatialLauncherActivity"
             android:configChanges="keyboardHidden|orientation|screenSize|screenLayout"

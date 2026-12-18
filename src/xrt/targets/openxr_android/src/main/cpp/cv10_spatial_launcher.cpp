@@ -125,18 +125,23 @@ in vec2 uv;
 in vec3 meshColor;
 uniform sampler2D panel;
 uniform highp int material;
+uniform vec3 ringColor;
+uniform vec3 beamColor;
+uniform float ringFill;
 out vec4 color;
 void main() {
     if (material == 0) {
         color = vec4(texture(panel, uv).rgb, 1.0);
     } else if (material == 1) {
-        color = vec4(1.0, 1.0, 1.0, mix(153.0, 26.0, uv.x) / 255.0);
+        color = vec4(beamColor, mix(153.0, 26.0, uv.x) / 255.0);
     } else if (material == 2) {
         float radius = length(uv - 0.5);
         float feather = max(0.006, fwidth(radius) * 0.5);
         float outer = 1.0 - smoothstep(0.232 - feather, 0.232 + feather, radius);
         float inner = smoothstep(0.107 - feather, 0.107 + feather, radius);
-        color = vec4(1.0, 1.0, 1.0, outer * inner);
+        float fill = ringFill * 0.30 * (1.0 - smoothstep(0.0, 0.232, radius));
+        float dot = ringFill * (1.0 - smoothstep(0.025, 0.05, radius));
+        color = vec4(ringColor, clamp(max(max(outer * inner, fill), dot), 0.0, 1.0));
     } else {
         color = vec4(meshColor, 1.0);
     }
@@ -245,7 +250,8 @@ public:
 		ready_method = env->GetMethodID(cls, "updateReady", "(Z)V");
 		panel_method = env->GetMethodID(cls, "takePanel", "()Landroid/graphics/Bitmap;");
 		recenter_method = env->GetMethodID(cls, "recenterGeneration", "()I");
-		pointer_target_method = env->GetMethodID(cls, "pointerTarget", "(FF)Z");
+		pointer_target_index_method = env->GetMethodID(cls, "pointerTargetIndex", "(FF)I");
+		pointer_hover_method = env->GetMethodID(cls, "pointerHover", "(I)V");
 		pointer_click_method = env->GetMethodID(cls, "pointerClick", "(FF)V");
 		controller_back_method = env->GetMethodID(cls, "controllerBack", "()V");
 		env->DeleteLocalRef(cls);
@@ -275,10 +281,16 @@ public:
 		return env->CallIntMethod(state, recenter_method);
 	}
 
-	bool
-	pointer_target(float x, float y) const
+	jint
+	pointer_target_index(float x, float y) const
 	{
-		return env->CallBooleanMethod(state, pointer_target_method, x, y);
+		return env->CallIntMethod(state, pointer_target_index_method, x, y);
+	}
+
+	void
+	pointer_hover(jint index) const
+	{
+		env->CallVoidMethod(state, pointer_hover_method, index);
 	}
 
 	void
@@ -301,7 +313,8 @@ private:
 	jmethodID ready_method = nullptr;
 	jmethodID panel_method = nullptr;
 	jmethodID recenter_method = nullptr;
-	jmethodID pointer_target_method = nullptr;
+	jmethodID pointer_target_index_method = nullptr;
+	jmethodID pointer_hover_method = nullptr;
 	jmethodID pointer_click_method = nullptr;
 	jmethodID controller_back_method = nullptr;
 };
@@ -1207,17 +1220,23 @@ private:
 	update_pointers(XrTime time)
 	{
 		std::array<std::optional<Pointer>, 2> pointers;
-		if (!focused || !controller_attached) return pointers;
+		if (!focused || !controller_attached) {
+			clear_pointer_hover();
+			return pointers;
+		}
 		const XrActiveActionSet active{controller_actions, XR_NULL_PATH};
 		XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
 		sync.countActiveActionSets = 1;
 		sync.activeActionSets = &active;
 		if (xrSyncActions(session, &sync) != XR_SUCCESS) {
 			controller_buttons_armed.fill(false);
+			clear_pointer_hover();
 			return pointers;
 		}
 		controller_models.update(session, local_space, time, controller_hands);
 		bool delivered = false;
+		int hover_target = -1;
+		float hover_x = 0.0f, hover_y = 0.0f;
 		constexpr XrSpaceLocationFlags usable = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
 		                                       XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT |
 		                                       XR_SPACE_LOCATION_POSITION_VALID_BIT;
@@ -1226,6 +1245,7 @@ private:
 			if (XR_FAILED(xrLocateSpace(controller_spaces[hand], local_space, time, &location)) ||
 			    (location.locationFlags & usable) != usable) {
 				controller_buttons_armed[hand] = false;
+				pointer_hover[hand] = false;
 				continue;
 			}
 			const auto select = read_controller_button(controller_select, controller_hands[hand]);
@@ -1241,19 +1261,59 @@ private:
 			}
 			const Aim aim{location.pose.position, rotate(location.pose.orientation, {0, 0, -1})};
 			auto hit = intersect_panel(aim, anchor, panel_width_m, panel_height_m);
-			hit.valid = hit.valid && state.pointer_target(hit.x, hit.y);
+			const int target = hit.valid ? state.pointer_target_index(hit.x, hit.y) : -1;
+			const bool hover = target >= 0;
+			if (hover) {
+				hover_target = target;
+				hover_x = hit.x;
+				hover_y = hit.y;
+			}
+			if (hover != pointer_hover[hand]) {
+				pointer_hover[hand] = hover;
+				if (hover) {
+					__android_log_print(ANDROID_LOG_INFO, tag,
+					                    "Pointer hover hand=%zu target=%d panel=(%.3f, %.3f)", hand, target, hit.x,
+					                    hit.y);
+				}
+			}
+			if (select_down && select.changedSinceLastSync) {
+				__android_log_print(ANDROID_LOG_INFO, tag,
+				                    "Pointer select hand=%zu hover=%d armed=%d panel=(%.3f, %.3f)", hand,
+				                    hover ? 1 : 0, armed ? 1 : 0, hit.x, hit.y);
+			}
 			if (armed && !delivered) {
 				if (back_down && back.changedSinceLastSync) {
 					state.controller_back();
 					delivered = true;
-				} else if (select_down && select.changedSinceLastSync && hit.valid) {
+					__android_log_print(ANDROID_LOG_INFO, tag, "Pointer back hand=%zu", hand);
+				} else if (select_down && select.changedSinceLastSync && hover) {
 					state.pointer_click(hit.x, hit.y);
 					delivered = true;
 				}
 			}
-			pointers[hand] = pointer_geometry(aim, hit);
+			pointers[hand] = pointer_geometry(aim, hit, hover);
+		}
+		if (hover_target != pointer_hover_target) {
+			pointer_hover_target = hover_target;
+			state.pointer_hover(hover_target);
+			if (hover_target >= 0) {
+				__android_log_print(ANDROID_LOG_INFO, tag, "Pointer hover target=%d panel=(%.3f, %.3f)",
+				                    hover_target, hover_x, hover_y);
+			} else {
+				__android_log_print(ANDROID_LOG_INFO, tag, "Pointer hover cleared");
+			}
 		}
 		return pointers;
+	}
+
+	void
+	clear_pointer_hover()
+	{
+		pointer_hover.fill(false);
+		if (pointer_hover_target != -1) {
+			pointer_hover_target = -1;
+			state.pointer_hover(-1);
+		}
 	}
 
 	void
@@ -1297,6 +1357,9 @@ private:
 			rotation_uniform = glGetUniformLocation(program, "inverseRotation");
 			fov_uniform = glGetUniformLocation(program, "fovTangents");
 			material_uniform = glGetUniformLocation(program, "material");
+			ring_color_uniform = glGetUniformLocation(program, "ringColor");
+			beam_color_uniform = glGetUniformLocation(program, "beamColor");
+			ring_fill_uniform = glGetUniformLocation(program, "ringFill");
 			model_position_uniform = glGetUniformLocation(program, "modelPosition");
 			model_orientation_uniform = glGetUniformLocation(program, "modelOrientation");
 			glGenRenderbuffers(1, &scene_depth);
@@ -1503,29 +1566,33 @@ private:
 	}
 
 	void
-	draw_pointer(const Pointer &pointer, XrVector3f eye)
+	draw_pointer(const Pointer &pointer)
 	{
-		const auto line = pointer.beam_end - pointer.beam_start;
-		const auto midpoint = (pointer.beam_end + pointer.beam_start) * 0.5f;
-		const auto half_width = unit(cross(line, eye - midpoint)) * 0.0025f;
+		// Gaze + pinch shows only the ring: no ray, and the ring is an overlay
+		// drawn on top of the panel so oblique view angles never clip it.
+		if (!pointer.near_hit) return;
+		glDisable(GL_DEPTH_TEST);
+		const float accent[3] = {147.0f / 255.0f, 231.0f / 255.0f, 207.0f / 255.0f};
 		glEnable(GL_BLEND);
 		glDepthMask(GL_FALSE);
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-		draw_vertices(SceneMaterial::Beam, pointer.beam_start - half_width, pointer.beam_start + half_width,
-		              pointer.beam_end, pointer.beam_end);
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		glEnable(GL_CULL_FACE);
-		// Hit rings sit on the same plane as the menu. Resolve coplanar depth rounding.
-		if (pointer.near_hit) {
-			glEnable(GL_POLYGON_OFFSET_FILL);
-			glPolygonOffset(-1.0f, -1.0f);
-		}
 		const float half_size = pointer.ring_size * 0.5f;
-		draw_quad(SceneMaterial::Ring, pointer.ring_center, {half_size, 0, 0}, {0, half_size, 0});
-		glDisable(GL_POLYGON_OFFSET_FILL);
-		glDisable(GL_CULL_FACE);
+		// Keep the ring parallel to the panel; a world-axis quad turns edge-on
+		// and appears half missing when the user looks from the side.
+		const auto ring_right = rotate(anchor.orientation, {half_size, 0, 0});
+		const auto ring_up = rotate(anchor.orientation, {0, half_size, 0});
+		if (pointer.hover) {
+			// Accent teal with a soft fill and center dot, matching the active button color.
+			glUniform3f(ring_color_uniform, accent[0], accent[1], accent[2]);
+			glUniform1f(ring_fill_uniform, 1.0f);
+		} else {
+			glUniform3f(ring_color_uniform, 1.0f, 1.0f, 1.0f);
+			glUniform1f(ring_fill_uniform, 0.0f);
+		}
+		draw_quad(SceneMaterial::Ring, pointer.ring_center, ring_right, ring_up);
 		glDepthMask(GL_TRUE);
 		glDisable(GL_BLEND);
+		glEnable(GL_DEPTH_TEST);
 	}
 
 	bool
@@ -1570,7 +1637,7 @@ private:
 				controller_models.draw(model_position_uniform, model_orientation_uniform);
 			}
 			for (const auto &pointer : pointers) {
-				if (pointer) draw_pointer(*pointer, p);
+				if (pointer) draw_pointer(*pointer);
 			}
 			auto &projection = projection_views[eye];
 			projection = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
@@ -1817,6 +1884,8 @@ private:
 	std::array<XrPath, 2> controller_hands{};
 	std::array<XrSpace, 2> controller_spaces{};
 	std::array<bool, 2> controller_buttons_armed{};
+	std::array<bool, 2> pointer_hover{};
+	int pointer_hover_target = -1;
 	ControllerModels controller_models;
 	XrSwapchain swapchain = XR_NULL_HANDLE;
 	XrViewConfigurationType view_configuration = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -1843,6 +1912,9 @@ private:
 	GLint rotation_uniform = -1;
 	GLint fov_uniform = -1;
 	GLint material_uniform = -1;
+	GLint ring_color_uniform = -1;
+	GLint beam_color_uniform = -1;
+	GLint ring_fill_uniform = -1;
 	GLint model_position_uniform = -1;
 	GLint model_orientation_uniform = -1;
 	GLint transform_uniform = -1;
