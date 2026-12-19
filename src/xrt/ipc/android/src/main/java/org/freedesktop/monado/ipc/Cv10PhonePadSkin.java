@@ -53,4 +53,32 @@ final class Cv10PhonePadSkin {
         b.setBackground(new InsetDrawable(ripple, dp(b, 2)));
         b.setPadding(left, top, right, bottom);
     }
+
+    static void styleSelected(Button b) {
+        int left = b.getPaddingLeft(), top = b.getPaddingTop();
+        int right = b.getPaddingRight(), bottom = b.getPaddingBottom();
+        b.setTextColor(TEXT);
+        b.setBackgroundTintList(null);
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(0xffa9d2ff),
+                shell(b, 0xff31557a, 16), null);
+        b.setBackground(new InsetDrawable(ripple, dp(b, 2)));
+        b.setPadding(left, top, right, bottom);
+    }
+
+    /** Row toggle: the active side keeps the accent fill, the other stays neutral. */
+    static void styleSelectedOrNormal(Button b, boolean selected) {
+        if (selected) styleSelected(b);
+        else style(b);
+    }
+
+    static void styleDanger(Button b) {
+        int left = b.getPaddingLeft(), top = b.getPaddingTop();
+        int right = b.getPaddingRight(), bottom = b.getPaddingBottom();
+        b.setTextColor(0xffffe8e8);
+        b.setBackgroundTintList(null);
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(0x66ffb3b3),
+                shell(b, 0xff70252d, 16), null);
+        b.setBackground(new InsetDrawable(ripple, dp(b, 2)));
+        b.setPadding(left, top, right, bottom);
+    }
 }

@@ -76,6 +76,11 @@ final class Cv10PhonePadOverlay {
     void hide() {
         wanted = false;
         ui.post(() -> {
+            // A show() that arrived after this hide() (for example when the host
+            // activity regains focus after a transient orientation change) sets
+            // wanted back to true; in that case keep the overlay and its refresh
+            // loop alive instead of removing the freshly attached view.
+            if (wanted) return;
             ui.removeCallbacks(refresh);
             remove();
         });
@@ -121,6 +126,14 @@ final class Cv10PhonePadOverlay {
                                 view.setPhoneAvailable(Cv10ControllerRoles.phonePadAvailable(context));
                             }
                         }
+                        @Override public int currentPhoneHand() {
+                            if (!Cv10ControllerRoles.enabled(context)
+                                    || !Cv10ControllerRoles.phonePadAvailable(context)) {
+                                return Cv10ControllerRoles.PHONE_OFF;
+                            }
+                            return Cv10ControllerRoles.phoneIsRight(context)
+                                    ? Cv10ControllerRoles.PHONE_RIGHT : Cv10ControllerRoles.PHONE_LEFT;
+                        }
                         @Override public boolean canScreenOff() { return true; }
                         @Override public void setScreenOff(boolean off) {
                             if (view == null || windowManager == null) return;
@@ -135,6 +148,8 @@ final class Cv10PhonePadOverlay {
                                 }
                             });
                         }
+                        @Override public boolean canExitApp() { return true; }
+                        @Override public void exitApp() { owner.exitAppFromPad(); }
                         @Override public void screenshot() { screenshot.run(); }
                         @Override public int recordingLabel() {
                             return Cv10VrRecording.buttonEnabled() ? Cv10VrRecording.buttonLabel() : 0;

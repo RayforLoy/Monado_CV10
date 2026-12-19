@@ -37,6 +37,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
     private Cv10PhonePadView panel;
     private final Object moveLock = new Object();
     private float[] pendingMove;
+    private volatile int currentPhoneHand = org.freedesktop.monado.auxiliary.Cv10ControllerRoles.PHONE_RIGHT;
 
     Cv10ClientPhonePad(Activity owner, Context resources, ICv10PhonePad remote) {
         this.owner = owner; this.resources = resources; this.remote = remote;
@@ -57,6 +58,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
         ui.post(() -> {
             if (closed || session == active) return;
             session = active;
+            Log.i(TAG, "session active=" + active + " eligible=" + eligible());
             attempts = 0;
             if (active) decor().getViewTreeObserver().addOnWindowFocusChangeListener(this);
             else if (decor().getViewTreeObserver().isAlive()) decor().getViewTreeObserver().removeOnWindowFocusChangeListener(this);
@@ -83,10 +85,15 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
         send(() -> {
             int gameMode = remote.gamepadMode();
             boolean suspended = remote.isSuspended();
+            int phoneHand = remote.currentPhoneHand();
             Cv10PhonePadLayout settings = updateLayout ? Cv10PhonePadLayout.fromWire(remote.getLayout()) : null;
             ui.post(() -> {
                 if (closed || generation != epoch || !live) return;
                 if (settings != null && panel != null) panel.setControlLayout(settings);
+                if (phoneHand != org.freedesktop.monado.auxiliary.Cv10ControllerRoles.PHONE_OFF) {
+                    currentPhoneHand = phoneHand;
+                    if (panel != null) panel.refreshPhoneHand(phoneHand);
+                }
                 applyOrientation(gameMode, suspended);
             });
         });
@@ -185,6 +192,7 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
             ui.post(() -> {
                 if (closed || generation != epoch) return;
                 pending = false;
+                Log.i(TAG, "activate result=" + mode + " eligible=" + eligible());
                 if (!eligible()) { if (mode != ICv10PhonePad.INACTIVE) send(remote::hide); return; }
                 if (mode == ICv10PhonePad.INACTIVE) {
                     ui.postDelayed(retry, ++attempts < 8 ? 200L : 1500L);
@@ -221,8 +229,25 @@ final class Cv10ClientPhonePad implements ViewTreeObserver.OnWindowFocusChangeLi
                     }
                     @Override public void recenter() { send(remote::recenter); }
                     @Override public void swapHands() { send(remote::swapHands); }
+                    @Override public void switchPhone(int hand) {
+                        currentPhoneHand = hand;
+                        if (panel != null) panel.refreshPhoneHand(hand);
+                        send(() -> {
+                            remote.switchPhone(hand);
+                            if (hand != org.freedesktop.monado.auxiliary.Cv10ControllerRoles.PHONE_OFF) {
+                                int confirmed = remote.currentPhoneHand();
+                                ui.post(() -> {
+                                    if (!closed && generation == epoch && panel != null) {
+                                        currentPhoneHand = confirmed;
+                                        panel.refreshPhoneHand(confirmed);
+                                    }
+                                });
+                            }
+                        });
+                    }
                     @Override public void screenshot() { send(remote::screenshot); }
                     @Override public boolean paired() { return pcAvailable; }
+                    @Override public int currentPhoneHand() { return currentPhoneHand; }
                     @Override public void gamepad(int mode, int[] state) { send(() -> remote.gamepad(mode,state)); }
                     @Override public void volume(float fraction) { send(() -> remote.setVolume(fraction)); }
                     @Override public void suspend(boolean value) {

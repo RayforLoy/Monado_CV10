@@ -2,8 +2,10 @@
 package org.freedesktop.monado.ipc;
 
 import android.content.Context;
+import android.content.Intent;
 import android.os.Binder;
 import android.os.IBinder;
+import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.Log;
 import java.util.function.BooleanSupplier;
@@ -69,7 +71,7 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
         return DECOR;
     }
     /** Long-press switch menu target: Cv10ControllerRoles.PHONE_OFF/LEFT/RIGHT. */
-    synchronized void switchPhone(int hand) {
+    @Override public synchronized void switchPhone(int hand) {
         if (closed) return;
         Cv10ControllerRoles.setPhoneHand(context, hand);
         boolean available = Cv10ControllerRoles.phonePadAvailable(context);
@@ -122,6 +124,12 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
     }
     @Override public synchronized void swapHands() {
         if (allowed() && visible) Cv10ControllerRoles.swapHands(context);
+    }
+
+    @Override public synchronized int currentPhoneHand() {
+        if (!allowed() || !visible) return Cv10ControllerRoles.PHONE_OFF;
+        return Cv10ControllerRoles.phoneIsRight(context)
+                ? Cv10ControllerRoles.PHONE_RIGHT : Cv10ControllerRoles.PHONE_LEFT;
     }
 
     @Override public synchronized void screenshot() {
@@ -192,6 +200,30 @@ final class Cv10PhonePadConnection extends ICv10PhonePad.Stub implements IBinder
         life.unlinkToDeath(this, 0);
         binderDied();
     }
+
+    synchronized void exitAppFromPad() {
+        if (closed || !visible) return;
+        hidePad();
+        Parcel data = Parcel.obtain();
+        try {
+            if (!life.transact(Cv10PhonePadHost.EXIT_CURRENT_APP_TRANSACTION, data, null, IBinder.FLAG_ONEWAY)) {
+                returnToAndroidHome();
+            }
+        } catch (RemoteException | RuntimeException failure) {
+            Log.w(TAG, "Could not close the client activity", failure);
+            returnToAndroidHome();
+        } finally {
+            data.recycle();
+        }
+    }
+
+    private void returnToAndroidHome() {
+        Intent home = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        context.startActivity(home);
+    }
+
     @Override public synchronized void binderDied() {
         closed = true;
         hidePad();

@@ -23,4 +23,5 @@
     <string name="pad_sixdof_no_controllers">无手柄时也启用6DoF追踪</string>
     <string name="pad_capture">截屏头显</string>
     <string name="pad_screen_off">熄屏</string>
+    <string name="pad_exit_app">退出当前应用</string>
 </resources>

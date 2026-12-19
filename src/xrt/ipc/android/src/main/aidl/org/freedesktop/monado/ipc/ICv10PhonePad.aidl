@@ -28,4 +28,6 @@ interface ICv10PhonePad {
     boolean pairedPc();
     // Appended last to keep transaction codes stable for older clients.
     void swapHands();
+    int currentPhoneHand();
+    void switchPhone(int hand);
 }
