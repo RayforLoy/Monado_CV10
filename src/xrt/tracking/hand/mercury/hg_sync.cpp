@@ -30,7 +30,14 @@ namespace xrt::tracking::hand::mercury {
 
 DEBUG_GET_ONCE_LOG_OPTION(mercury_log, "MERCURY_LOG", U_LOGGING_WARN)
 DEBUG_GET_ONCE_BOOL_OPTION(mercury_optimize_hand_size, "MERCURY_optimize_hand_size", true)
-DEBUG_GET_ONCE_FLOAT_OPTION(mercury_min_detection_confidence, "MERCURY_MIN_DETECTION_CONFIDENCE", 0.3)
+DEBUG_GET_ONCE_FLOAT_OPTION(mercury_min_detection_confidence, "MERCURY_MIN_DETECTION_CONFIDENCE", 0.7)
+// Gate 1 (hand-pointer docs/l3-gate1-tune.md): depth-axis post-filter and the
+// device A/B knobs. Defaults preserve the pre-2026-12-23 behaviour except the
+// depth filter, which is on (it only touches z; x/y latency is unchanged).
+DEBUG_GET_ONCE_BOOL_OPTION(mercury_depth_smoothing, "MERCURY_DEPTH_SMOOTHING", true)
+DEBUG_GET_ONCE_FLOAT_OPTION(mercury_depth_min_cutoff, "MERCURY_DEPTH_MIN_CUTOFF", 0.15)
+DEBUG_GET_ONCE_BOOL_OPTION(mercury_framerate_smoothing, "MERCURY_FRAMERATE_SMOOTHING", false)
+DEBUG_GET_ONCE_NUM_OPTION(mercury_num_frames_before_display, "MERCURY_NUM_FRAMES_BEFORE_DISPLAY", 10)
 
 // Flags to tell state tracker that these are indeed valid joints
 static const enum xrt_space_relation_flags valid_flags_ht = (enum xrt_space_relation_flags)(
@@ -955,7 +962,18 @@ callback_process_unsafe(HandTracking *hgt,
 
 		u_hand_joints_apply_joint_width(put_in_set);
 
-
+		// Gate 1: aim jitter is dominated by depth (z) noise. Smooth only z on
+		// the output joints; x/y stay untouched so image-plane motion latency is
+		// unchanged (0.15 Hz cutoff, beta 0.05; see hg_depth_filter.hpp).
+		if (hgt->tuneable_values.enable_depth_smoothing) {
+			auto &filters = hgt->depth_filters[hand_idx];
+			const double cutoff_hz = hgt->tuneable_values.depth_min_cutoff_hz.val;
+			const int64_t ts_ns = static_cast<int64_t>(hgt->current_frame_timestamp);
+			for (size_t joint = 0; joint < XRT_HAND_JOINT_COUNT; ++joint) {
+				auto &position = put_in_set->values.hand_joint_set_default[joint].relation.pose.position;
+				position.z = static_cast<float>(filters[joint].filter(position.z, ts_ns, cutoff_hz));
+			}
+		}
 
 		put_in_set->hand_pose.pose = hgt->hand_pose_camera_offset;
 		put_in_set->hand_pose.relation_flags = valid_flags_ht;
@@ -995,6 +1013,9 @@ callback_process_unsafe(HandTracking *hgt,
 			hgt->views[1].regions_of_interest_this_frame[hand_idx].found = false;
 			hgt->history_hands[hand_idx].clear();
 			hgt->hand_tracked_for_num_frames[hand_idx] = 0;
+			for (auto &filter : hgt->depth_filters[hand_idx]) {
+				filter.reset();
+			}
 		}
 	}
 
@@ -1172,6 +1193,16 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 	u_var_add_bool(hgt, &hgt->tuneable_values.new_user_event, "Estimate hand sizes");
 
 	hgt->tuneable_values.optimize_hand_size = debug_get_bool_option_mercury_optimize_hand_size();
+	hgt->tuneable_values.enable_depth_smoothing = debug_get_bool_option_mercury_depth_smoothing();
+	hgt->tuneable_values.enable_framerate_based_smoothing =
+	    debug_get_bool_option_mercury_framerate_smoothing();
+	{
+		long frames = debug_get_num_option_mercury_num_frames_before_display();
+		if (frames < 0) {
+			frames = 0;
+		}
+		hgt->tuneable_values.num_frames_before_display = static_cast<size_t>(frames);
+	}
 
 	hgt->tuneable_values.dyn_radii_fac.max = 4.0f;
 	hgt->tuneable_values.dyn_radii_fac.min = 0.3f;
@@ -1231,6 +1262,11 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 	hgt->tuneable_values.max_hand_dist.step = 0.05f;
 	hgt->tuneable_values.max_hand_dist.val = 1.7f;
 
+	hgt->tuneable_values.depth_min_cutoff_hz.max = 2.0f;
+	hgt->tuneable_values.depth_min_cutoff_hz.min = 0.0f;
+	hgt->tuneable_values.depth_min_cutoff_hz.step = 0.01f;
+	hgt->tuneable_values.depth_min_cutoff_hz.val = debug_get_float_option_mercury_depth_min_cutoff();
+
 	hgt->tuneable_values.min_detection_confidence.max = 1.0f;
 	hgt->tuneable_values.min_detection_confidence.min = 0.0f;
 	hgt->tuneable_values.min_detection_confidence.step = 0.01f;
@@ -1252,6 +1288,8 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 	u_var_add_draggable_f32(hgt, &hgt->tuneable_values.opt_smooth_factor, "Optimizer smoothing factor");
 	u_var_add_draggable_f32(hgt, &hgt->tuneable_values.max_hand_dist, "Max hand distance");
 	u_var_add_draggable_f32(hgt, &hgt->tuneable_values.min_detection_confidence, "Min detection confidence");
+	u_var_add_draggable_f32(hgt, &hgt->tuneable_values.depth_min_cutoff_hz,
+	                        "Depth (z) smoothing min cutoff (Hz)");
 
 	u_var_add_i32(hgt, &hgt->tuneable_values.max_num_outside_view,
 	              "max allowed number of hand joints outside view");
@@ -1270,6 +1308,8 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 	               "Enable pose-predicted input to keypoint model");
 	u_var_add_bool(hgt, &hgt->tuneable_values.enable_framerate_based_smoothing,
 	               "Enable framerate-based smoothing (Don't use; surprisingly seems to make things worse)");
+	u_var_add_bool(hgt, &hgt->tuneable_values.enable_depth_smoothing,
+	               "Smooth output joint depth (z) with a slow One Euro filter");
 	u_var_add_bool(hgt, &hgt->tuneable_values.detection_model_in_both_views, "Run detection model in both views ");
 
 
