@@ -85,3 +85,14 @@ if(ANDROID)
         BUILD_RPATH "\$ORIGIN"
         INSTALL_RPATH "\$ORIGIN")
 endif()
+
+# Front-end-only micro bench (median3 + CLAHE), no ORT dependency: small binary
+# for quick adb push to the phone.
+add_executable(imgbench src/imgbench_main.cpp src/image_ops.cpp)
+target_include_directories(imgbench PRIVATE src)
+target_compile_options(imgbench PRIVATE -Wall -Wextra)
+if(ANDROID)
+    set_target_properties(imgbench PROPERTIES
+        BUILD_RPATH "\$ORIGIN"
+        INSTALL_RPATH "\$ORIGIN")
+endif()
