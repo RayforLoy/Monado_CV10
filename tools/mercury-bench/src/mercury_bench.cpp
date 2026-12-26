@@ -12,7 +12,15 @@
 #include <fstream>
 #include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
+
+#ifdef __ANDROID__
+// NNAPI is deprecated in ORT 1.21+; the C++ wrapper dropped it but the Android
+// lib still exports the C entry point. Declared here so we can A/B it.
+extern "C" OrtStatus *OrtSessionOptionsAppendExecutionProvider_Nnapi(OrtSessionOptions *options,
+                                                                    uint32_t nnapi_flags);
+#endif
 
 namespace mercury_bench {
 
@@ -154,11 +162,37 @@ run_bench(const BenchOptions &opt, BenchResult &out, std::string &err)
 
 	try {
 		Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "mercury_bench");
+		{
+			const auto provs = Ort::GetAvailableProviders();
+			std::printf("ort providers:");
+			for (const auto &p : provs) {
+				std::printf(" %s", p.c_str());
+			}
+			std::printf("\n");
+		}
 		Ort::SessionOptions opts;
 		opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 		if (opt.threads > 0) {
 			opts.SetIntraOpNumThreads(opt.threads);
 			opts.SetInterOpNumThreads(1);
+		}
+		if (opt.ep == "xnnpack") {
+			// XNNPACK owns a pthread pool; disable ORT's intra-op spinning to avoid contention.
+			opts.AddConfigEntry("session.intra_op.allow_spinning", "0");
+			const int xnn_threads = opt.xnn_threads > 0 ? opt.xnn_threads : 4;
+			opts.AppendExecutionProvider("XNNPACK", {{"intra_op_num_threads", std::to_string(xnn_threads)}});
+		} else if (opt.ep == "nnapi") {
+#ifdef __ANDROID__
+			OrtStatus *st = OrtSessionOptionsAppendExecutionProvider_Nnapi(opts, 0);
+			if (st != nullptr) {
+				Ort::Status status(st);
+				throw std::runtime_error("NNAPI EP append failed: " + status.GetErrorMessage());
+			}
+#else
+			throw std::runtime_error("--ep nnapi is only available in the Android build");
+#endif
+		} else if (opt.ep != "cpu" && !opt.ep.empty()) {
+			throw std::runtime_error("unsupported --ep: " + opt.ep);
 		}
 
 		Ort::Session det(env, det_path.c_str(), opts);
@@ -220,6 +254,7 @@ run_bench(const BenchOptions &opt, BenchResult &out, std::string &err)
 		res.frames_loaded = static_cast<int>(frames.size());
 		res.iters = opt.iters;
 		res.threads = opt.threads;
+		res.ep = opt.ep.empty() ? "cpu" : opt.ep;
 		res.enhance = opt.enhance;
 
 		std::vector<double> t_pre, t_det, t_kpt_pre, t_kpt, t_total;

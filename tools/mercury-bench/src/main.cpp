@@ -17,6 +17,8 @@ usage(const char *argv0)
 	             "  --iters N        timed iterations (default 30)\n"
 	             "  --warmups N      untimed warmup iterations (default 5)\n"
 	             "  --threads N      ORT intra-op threads (0 = ORT default)\n"
+	             "  --ep NAME        execution provider: cpu (default) | xnnpack | nnapi\n"
+	             "  --xnn-threads N  XNNPACK internal pool size (default 4)\n"
 	             "  --no-enhance     skip median3 + CLAHE front-end\n"
 	             "  --info           print model I/O names and shapes, then exit\n"
 	             "  --label STR      device label for the report (host / android / ...)\n"
@@ -39,6 +41,7 @@ write_json(const std::string &path, const mercury_bench::BenchResult &r, const m
 	f << "  \"frames_loaded\": " << r.frames_loaded << ",\n";
 	f << "  \"iters\": " << r.iters << ",\n";
 	f << "  \"threads\": " << r.threads << ",\n";
+	f << "  \"ep\": \"" << r.ep << "\",\n";
 	f << "  \"enhance\": " << (r.enhance ? "true" : "false") << ",\n";
 	auto emit = [&](const char *name, const mercury_bench::StageStats &s, bool comma) {
 		f << "  \"" << name << "\": {\"p50_ms\": " << s.p50_ms << ", \"p95_ms\": " << s.p95_ms
@@ -79,6 +82,10 @@ main(int argc, char **argv)
 			opt.warmups = std::max(0, std::atoi(next()));
 		} else if (a == "--threads") {
 			opt.threads = std::max(0, std::atoi(next()));
+		} else if (a == "--ep") {
+			opt.ep = next();
+		} else if (a == "--xnn-threads") {
+			opt.xnn_threads = std::max(0, std::atoi(next()));
 		} else if (a == "--json") {
 			opt.json_out = next();
 		} else if (a == "--label") {
@@ -121,8 +128,8 @@ main(int argc, char **argv)
 		r.label = label;
 	}
 
-	std::printf("mercury_bench label=%s frames=%d iters=%d threads=%d enhance=%d\n", r.label.c_str(),
-	            r.frames_loaded, r.iters, r.threads, r.enhance ? 1 : 0);
+	std::printf("mercury_bench label=%s frames=%d iters=%d threads=%d ep=%s enhance=%d\n", r.label.c_str(),
+	            r.frames_loaded, r.iters, r.threads, r.ep.c_str(), r.enhance ? 1 : 0);
 	std::printf("%-8s %9s %9s %9s\n", "stage", "p50_ms", "p95_ms", "mean_ms");
 	auto row = [](const char *name, const mercury_bench::StageStats &s) {
 		std::printf("%-8s %9.3f %9.3f %9.3f\n", name, s.p50_ms, s.p95_ms, s.mean_ms);

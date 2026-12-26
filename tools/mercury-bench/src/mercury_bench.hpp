@@ -14,6 +14,8 @@ struct BenchOptions {
 	int iters = 30;
 	int warmups = 5;
 	int threads = 0; // 0 = ORT default
+	std::string ep = "cpu"; // cpu | xnnpack | nnapi
+	int xnn_threads = 0;    // XNNPACK internal pool (0 = 4)
 	bool enhance = true;
 	bool info_only = false; // print model I/O info and exit
 };
@@ -29,6 +31,7 @@ struct BenchResult {
 	int frames_loaded = 0;
 	int iters = 0;
 	int threads = 0;
+	std::string ep;
 	bool enhance = true;
 	StageStats pre;     // median3 + CLAHE + blackbar + normalize (detector input)
 	StageStats det;     // DetNet Run()
