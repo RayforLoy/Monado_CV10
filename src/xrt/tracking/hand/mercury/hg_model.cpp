@@ -11,6 +11,7 @@
 // https://github.com/microsoft/onnxruntime-inference-examples/blob/main/c_cxx/fns_candy_style_transfer/fns_candy_style_transfer.c
 #include "hg_sync.hpp"
 #include "hg_image_math.inl"
+#include "hg_image_ops.hpp"
 #include "hg_numerics_checker.hpp"
 
 
@@ -21,94 +22,7 @@ namespace xrt::tracking::hand::mercury {
 
 using namespace xrt::auxiliary::onnx;
 
-static cv::Matx23f
-blackbar(const cv::Mat &in, enum t_camera_orientation rot, cv::Mat &out, xrt_size out_size)
-{
-	// Easy to think about, always right, but pretty slow:
-	// Get a matrix from the original to the scaled down / blackbar'd image, then get one that goes back.
-	// Then just warpAffine() it.
-	// Easy in programmer time - never have to worry about off by one, special cases. We can come back and optimize
-	// later.
-	bool swapped_wh = false;
-	float in_w, in_h;
-
-	switch (rot) {
-	case CAMERA_ORIENTATION_90:
-	case CAMERA_ORIENTATION_270:
-		// Swap width and height
-		in_w = in.rows;
-		in_h = in.cols;
-		swapped_wh = true;
-		break;
-	default:
-		in_w = in.cols;
-		in_h = in.rows;
-		break;
-	}
-
-	// Figure out from the rotation and frame sizes if the black bars need to be on top and bottom, or on left and
-	// right?
-	float scale_down_w = (float)out_size.w / in_w; // 128/1280 = 0.1
-	float scale_down_h = (float)out_size.h / in_h; // 128/800 =  0.16
-
-	float scale_down = fmin(scale_down_w, scale_down_h); // 0.1
-
-	float width_inside, height_inside;
-
-	if (swapped_wh) {
-		width_inside = (float)in.rows * scale_down;
-		height_inside = (float)in.cols * scale_down;
-	} else {
-		width_inside = (float)in.cols * scale_down;
-		height_inside = (float)in.rows * scale_down;
-	}
-
-	float translate_x = (out_size.w - width_inside) / 2;  // should be 0 for 1280x800
-	float translate_y = (out_size.h - height_inside) / 2; // should be (1280-800)/2 = 240
-
-	cv::Matx23f go;
-	cv::Point2f center(in.rows / 2, in.cols / 2);
-
-	switch (rot) {
-	case CAMERA_ORIENTATION_0:
-		// clang-format off
-			go(0,0) = scale_down;  go(0,1) = 0.0f;          go(0,2) = translate_x;
-			go(1,0) = 0.0f;        go(1,1) = scale_down;    go(1,2) = translate_y;
-		// clang-format on
-		break;
-	case CAMERA_ORIENTATION_90:
-		// clang-format off
-			go(0,0) = 0.0f;         go(0,1) = scale_down;   go(0,2) = translate_x;
-			go(1,0) = -scale_down;  go(1,1) = 0.0f;         go(1,2) = translate_y+out_size.h-1;
-		// clang-format on
-		break;
-	case CAMERA_ORIENTATION_180:
-		// clang-format off
-			go(0,0) = -scale_down;  go(0,1) = 0.0f;         go(0,2) = translate_x+out_size.w-1;
-			go(1,0) = 0.0f;         go(1,1) = -scale_down;  go(1,2) = -translate_y+out_size.h-1;
-		// clang-format on
-		break;
-	case CAMERA_ORIENTATION_270:
-		// clang-format off
-			go(0,0) = 0.0f;        go(0,1) = -scale_down;   go(0,2) = -translate_x+out_size.w-1;
-			go(1,0) = scale_down;  go(1,1) = 0.0f;          go(1,2) = translate_y;
-		// clang-format on
-		break;
-	}
-
-	cv::warpAffine(in, out, go, cv::Size(out_size.w, out_size.h));
-
-	// Return the inverse affine transform by passing
-	// through a 3x3 rotation matrix
-	cv::Mat e = cv::Mat::eye(3, 3, CV_32F);
-	cv::Mat tmp = e(cv::Rect(0, 0, 3, 2));
-	cv::Mat(go).copyTo(tmp);
-
-	e = e.inv();
-	cv::Matx23f ret = e(cv::Rect(0, 0, 3, 2));
-
-	return ret;
-}
+DEBUG_GET_ONCE_BOOL_OPTION(mercury_enable_enhance, "MERCURY_ENHANCE", true)
 
 static inline int
 argmax(const float *data, int size)
@@ -230,29 +144,6 @@ refine_center_of_distribution(struct HandTracking *hgt, //
 	return true;
 }
 
-static bool
-normalizeGrayscaleImage(cv::Mat &data_in, cv::Mat &data_out)
-{
-	data_in.convertTo(data_out, CV_32FC1, 1 / 255.0);
-
-	cv::Mat mean;
-	cv::Mat stddev;
-	cv::meanStdDev(data_out, mean, stddev);
-
-	if (stddev.at<double>(0, 0) == 0) {
-		U_LOG_W("Got image with zero standard deviation!");
-		return false;
-	}
-
-	data_out *= 0.25 / stddev.at<double>(0, 0);
-
-	// Calculate it again; mean has changed. Yes we don't need to but it's easy
-	//! @todo optimize
-	cv::meanStdDev(data_out, mean, stddev);
-	data_out += (0.5 - mean.at<double>(0, 0));
-	return true;
-}
-
 void
 setup_ort_api(HandTracking *hgt, onnx_state *state, const std::filesystem::path &path)
 {
@@ -315,20 +206,32 @@ run_hand_detection_unsafe(hand_detection_run_info *info)
 
 	cv::Mat &orig_data = view->run_model_on_this;
 
-	cv::Mat binned_uint8;
+	cv::Mat binned_uint8(cv::Size(kDetectionInputSize, kDetectionInputSize), CV_8UC1);
 
-	xrt_size desired_bin_size;
-	desired_bin_size.h = kDetectionInputSize;
-	desired_bin_size.w = kDetectionInputSize;
+	imgops::Affine2x3 go_back_ops = {};
+	const bool normalized = imgops::prepare_detector_input(
+	    orig_data.data,                                //
+	    orig_data.cols,                                //
+	    orig_data.rows,                                //
+	    cvcompat::mat_stride(orig_data),               //
+	    static_cast<int>(view->camera_info.camera_orientation), //
+	    debug_get_bool_option_mercury_enable_enhance(),
+	    binned_uint8.data,                             //
+	    static_cast<float *>(state->wraps[0].data),    //
+	    kDetectionInputSize,                           //
+	    kDetectionInputSize,                           //
+	    &go_back_ops);
+	if (!normalized) {
+		HG_WARN(hgt, "Detector input had zero variance after normalization");
+	}
 
-	cv::Matx23f go_back = blackbar(orig_data, view->camera_info.camera_orientation, binned_uint8, desired_bin_size);
-
-	cv::Mat binned_float_wrapper_mat(cv::Size(kDetectionInputSize, kDetectionInputSize),
-	                                 CV_32FC1,             //
-	                                 state->wraps[0].data, //
-	                                 kDetectionInputSize * sizeof(float));
-
-	normalizeGrayscaleImage(binned_uint8, binned_float_wrapper_mat);
+	cv::Matx23f go_back = {};
+	go_back(0, 0) = go_back_ops.m00;
+	go_back(0, 1) = go_back_ops.m01;
+	go_back(0, 2) = go_back_ops.m02;
+	go_back(1, 0) = go_back_ops.m10;
+	go_back(1, 1) = go_back_ops.m11;
+	go_back(1, 2) = go_back_ops.m12;
 
 	const OrtValue *inputs[] = {state->wraps[0].tensor};
 	const char *input_names[] = {state->wraps[0].name};
@@ -742,10 +645,9 @@ run_keypoint_estimation_unsafe(keypoint_estimation_run_info &info)
 	{
 		XRT_TRACE_IDENT(convert_format);
 
-		// here!
-		cv::Mat data_128x128_float(cv::Size(128, 128), CV_32FC1, state->wraps[0].data, 128 * sizeof(float));
-
-		is_hand = is_hand && normalizeGrayscaleImage(data_128x128_uint8, data_128x128_float);
+		is_hand = is_hand && imgops::normalize_grayscale_2d(data_128x128_uint8.data, 128, 128,
+		                                                    cvcompat::mat_stride(data_128x128_uint8),
+		                                                    static_cast<float *>(state->wraps[0].data));
 	}
 
 

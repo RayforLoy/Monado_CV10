@@ -46,7 +46,7 @@
 #include <string.h>
 #include <stdint.h>
 
-#include <opencv2/opencv.hpp>
+#include "hg_cv_compat.hpp"
 #include <onnxruntime_c_api.h>
 
 #include "hg_depth_filter.hpp"

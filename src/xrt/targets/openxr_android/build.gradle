@@ -193,6 +193,21 @@ if (cv10KitSdkAssets) {
     preBuild.dependsOn(copyCv10KitAssets)
 }
 
+// ONNX Runtime (Android arm64) for the native Mercury hand tracker.
+// Fetched by tools/mercury-bench/scripts/fetch_ort_android.sh into
+// tools/mercury-bench/third_party/onnxruntime-android (gitignored).
+def ortAndroidRoot = new File(rootProject.rootDir, 'tools/mercury-bench/third_party/onnxruntime-android')
+def ortAndroidJni = new File(ortAndroidRoot, 'jni')
+def ortJniDir = new File(buildDir, 'generated/ort-jniLibs')
+def hasOrtAndroid = new File(ortAndroidRoot, 'headers').isDirectory() && new File(ortAndroidJni, 'arm64-v8a/libonnxruntime.so').isFile()
+if (hasOrtAndroid) {
+    def bundleOrtJni = tasks.register('bundleOrtJniLibs', Sync) {
+        from ortAndroidJni
+        into ortJniDir
+    }
+    preBuild.dependsOn(bundleOrtJni)
+}
+
 android {
     compileSdk project.sharedCompileSdk
     buildToolsVersion = buildToolsVersion
@@ -200,6 +215,9 @@ android {
     ndkVersion "${ndk_version}"
     if (cv10KitSdkAssets) {
         sourceSets.main.assets.srcDir(bundledKitAssets)
+    }
+    if (hasOrtAndroid) {
+        sourceSets.main.jniLibs.srcDir(ortJniDir)
     }
 
     def cv10Abi = project.findProperty('cv10Abi')
@@ -234,7 +252,8 @@ android {
                     "-DXRT_CV10_CONTROLLER_MODEL_FILE=" + (project.findProperty('cv10ControllerModel') ?
                         rootProject.file(project.property('cv10ControllerModel')).absolutePath.replace('\\', '/') : ''),
                     "-DXRT_CV10_KIT_CONTROLLER_MODEL_DIR=" + (project.findProperty('cv10KitControllerModelDir') ?
-                        rootProject.file(project.property('cv10KitControllerModelDir')).absolutePath.replace('\\', '/') : '')
+                        rootProject.file(project.property('cv10KitControllerModelDir')).absolutePath.replace('\\', '/') : ''),
+                    "-DONNXRuntime_ROOT_DIR=" + ortAndroidRoot.absolutePath.replace('\\', '/')
 
             }
             if (project.pythonBinary != null) {
@@ -293,7 +312,11 @@ android {
             '-DXRT_BUILD_CV10_SPATIAL_LAUNCHER=ON',
             "-DXRT_ANDROID_PACKAGE=${cv10ApplicationId}${packageSuffix}",
         ]
-        flavor.externalNativeBuild.cmake.targets "openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam"
+        def mercuryTargets = ["openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam"]
+        if (hasOrtAndroid) {
+            mercuryTargets.add("t_ht_mercury")
+        }
+        flavor.externalNativeBuild.cmake.targets(*mercuryTargets.toArray(new String[0]))
         flavor.buildConfigField "boolean", "inProcess", "false"
         flavor.manifestPlaceholders += [cv10PocketXrEnabled: cv10PocketXrLegacyPreview.toString()]
         flavor.resValue "string", "app_name", "Monado CV10"
