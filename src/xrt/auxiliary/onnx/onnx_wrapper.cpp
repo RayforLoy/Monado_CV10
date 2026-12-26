@@ -12,6 +12,9 @@
 
 #include "onnx_wrapper.hpp"
 
+#include <cstdlib>
+#include <string>
+
 
 namespace xrt::auxiliary::onnx {
 
@@ -25,7 +28,44 @@ OnnxWrapper::OnnxWrapper(enum u_logging_level log_level, std::string path, std::
 	ORT_SAFE(*this, CreateSessionOptions(&opts));
 
 	ORT_SAFE(*this, SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL));
-	ORT_SAFE(*this, SetIntraOpNumThreads(opts, 1));
+
+	// Gate 2 (hand-pointer docs/gate2-bench-report-2026-12-26.md): on the
+	// Android arm64 device XNNPACK with 2 threads cuts Mercury inference from
+	// ~9.9 ms (CPU, 3 threads) to ~7.8 ms p50. XNNPACK owns its own pool, so
+	// ORT spinning is disabled to avoid contention when it is selected.
+	// MERCURY_ORT_EP=cpu switches back; MERCURY_ORT_THREADS overrides threads.
+	const char *ep_env = std::getenv("MERCURY_ORT_EP");
+	bool use_xnnpack = false;
+#ifdef __ANDROID__
+	use_xnnpack = ep_env == nullptr || std::strcmp(ep_env, "cpu") != 0;
+#else
+	use_xnnpack = ep_env != nullptr && std::strcmp(ep_env, "xnnpack") == 0;
+#endif
+	int threads = use_xnnpack ? 2 : 1;
+	if (const char *threads_env = std::getenv("MERCURY_ORT_THREADS")) {
+		const int parsed = std::atoi(threads_env);
+		if (parsed > 0) {
+			threads = parsed;
+		}
+	}
+	ORT_SAFE(*this, SetIntraOpNumThreads(opts, threads));
+	ORT_SAFE(*this, SetInterOpNumThreads(opts, 1));
+
+	if (use_xnnpack) {
+		OrtStatus *st = this->api->AddSessionConfigEntry(opts, "session.intra_op.allow_spinning", "0");
+		if (st != nullptr) {
+			ONNX_WARN(this, "XNNPACK: allow_spinning config failed: %s", this->api->GetErrorMessage(st));
+			this->api->ReleaseStatus(st);
+		}
+		const std::string thread_str = std::to_string(threads);
+		const char *keys[] = {"intra_op_num_threads"};
+		const char *values[] = {thread_str.c_str()};
+		st = this->api->SessionOptionsAppendExecutionProvider(opts, "XNNPACK", keys, values, 1);
+		if (st != nullptr) {
+			ONNX_WARN(this, "XNNPACK unavailable, falling back to CPU EP: %s", this->api->GetErrorMessage(st));
+			this->api->ReleaseStatus(st);
+		}
+	}
 
 	ORT_SAFE(*this, CreateEnv(ORT_LOGGING_LEVEL_FATAL, env_name.c_str(), &this->env));
 	ORT_SAFE(*this, DisableTelemetryEvents(this->env));

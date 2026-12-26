@@ -17,8 +17,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 
+import org.hvrg.handpointer.MercuryBridge;
 import org.hvrg.handpointer.NativeBridge;
 
 import java.io.File;
@@ -54,6 +56,16 @@ public final class Cv10HandTrackingService extends Service {
     private static final String MODEL_ASSET = "cv10-hand/hand_landmarker.task";
     private static final String MODEL_FILE = "hand_landmarker.task";
     private static final long MODEL_BYTES = 7_819_105L;
+    // Gate 2 Step 2: native Mercury backend, selected through a global setting
+    // (adb shell settings put global hvrg_hand_backend mercury). MediaPipe is
+    // the default and remains the fallback path.
+    private static final String BACKEND_SETTING = "hvrg_hand_backend";
+    private static final String BACKEND_MERCURY = "mercury";
+    private static final String MERCURY_ASSET_PREFIX = "mercury/";
+    private static final String MERCURY_DETECTION_FILE = "grayscale_detection_160x160.onnx";
+    private static final long MERCURY_DETECTION_BYTES = 7_299_956L;
+    private static final String MERCURY_KEYPOINT_FILE = "grayscale_keypoint_jan18.onnx";
+    private static final long MERCURY_KEYPOINT_BYTES = 3_966_382L;
     private static final String CALIB_FILE = "calibration_hid.bin";
     private static final long MAX_PLAUSIBLE_DEVICE_NS = 100_000_000_000_000_000L;
 
@@ -236,11 +248,25 @@ public final class Cv10HandTrackingService extends Service {
         }
     }
 
+    private String backendName() {
+        try {
+            String value = Settings.Global.getString(getContentResolver(), BACKEND_SETTING);
+            if (value != null && value.trim().equalsIgnoreCase("mercury")) {
+                return BACKEND_MERCURY;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return "mediapipe";
+    }
+
     private void runTracking(UsbManager usb, UsbDevice device) {
         Thread job = Thread.currentThread();
         Cv10HandUvc camera = null;
         Thread reader = null;
         long handle = 0;
+        final String backend = backendName();
+        final boolean useMercury = BACKEND_MERCURY.equals(backend);
+        Log.i(TAG, "hand backend=" + backend);
         try {
             File directory = new File(getFilesDir(), "cv10-hand");
             if (!directory.isDirectory() && !directory.mkdirs()) {
@@ -263,17 +289,33 @@ public final class Cv10HandTrackingService extends Service {
                         cameras[0].tbc[2], cameras[0].tbc[3], cameras[0].tbc[4], cameras[0].tbc[5],
                         cameras[0].tbc[6]));
             }
-            float baseline = NativeBridge.nativeValidateCalibration(calibrationFile.getAbsolutePath());
+            float baseline = useMercury
+                    ? MercuryBridge.nativeValidateCalibration(calibrationFile.getAbsolutePath())
+                    : NativeBridge.nativeValidateCalibration(calibrationFile.getAbsolutePath());
             if (!(baseline > 0.10f && baseline < 0.15f)) {
                 throw new IOException("Stereo calibration validation failed (" + baseline + ").");
             }
             status = "Loading hand model…";
-            File modelFile = ensureModel(directory);
             Log.i(TAG, String.format(Locale.ROOT,
-                    "calibration baseline=%.5f m, camera->HMD t=(%.4f, %.4f, %.4f)", baseline,
-                    extrinsic.tx, extrinsic.ty, extrinsic.tz));
-            handle = NativeBridge.nativeCreate(modelFile.getAbsolutePath(), calibrationFile.getAbsolutePath());
-            if (handle == 0) throw new IOException("Could not create the hand pipeline.");
+                    "calibration baseline=%.5f m, camera->HMD t=(%.4f, %.4f, %.4f) backend=%s", baseline,
+                    extrinsic.tx, extrinsic.ty, extrinsic.tz, backend));
+            if (useMercury) {
+                File models = new File(directory, "mercury");
+                if (!models.isDirectory() && !models.mkdirs()) {
+                    throw new IOException("Could not create the Mercury models directory.");
+                }
+                File detection = ensureAsset(models, MERCURY_ASSET_PREFIX + MERCURY_DETECTION_FILE,
+                        MERCURY_DETECTION_FILE, MERCURY_DETECTION_BYTES);
+                File keypoint = ensureAsset(models, MERCURY_ASSET_PREFIX + MERCURY_KEYPOINT_FILE,
+                        MERCURY_KEYPOINT_FILE, MERCURY_KEYPOINT_BYTES);
+                Log.i(TAG, "Mercury models staged: " + detection.length() + " + " + keypoint.length() + " bytes");
+                handle = MercuryBridge.nativeCreate(models.getAbsolutePath(), calibrationFile.getAbsolutePath());
+                if (handle == 0) throw new IOException("Could not create the Mercury hand pipeline.");
+            } else {
+                File modelFile = ensureModel(directory);
+                handle = NativeBridge.nativeCreate(modelFile.getAbsolutePath(), calibrationFile.getAbsolutePath());
+                if (handle == 0) throw new IOException("Could not create the hand pipeline.");
+            }
             final long pipeline = handle;
             status = "Opening UVC camera…";
             camera = Cv10HandUvc.open(usb, device);
@@ -317,8 +359,8 @@ public final class Cv10HandTrackingService extends Service {
                 }
             }, "CV10 hand UVC");
             reader.start();
-            status = "Tracking bare hand…";
-            Log.i(TAG, "pipeline created; waiting for stereo frames");
+            status = "Tracking bare hand (" + backend + ")…";
+            Log.i(TAG, "pipeline created (" + backend + "); waiting for stereo frames");
 
             float[] out = new float[NativeBridge.OUT_SIZE];
             long frames = 0, trackedFrames = 0, lastLog = 0, lastSampleLog = 0;
@@ -337,7 +379,9 @@ public final class Cv10HandTrackingService extends Service {
                     mapped = pendingMeta[0];
                     hasFrame[0] = false;
                 }
-                int rc = NativeBridge.nativeProcess(pipeline, buffers[1], out);
+                int rc = useMercury
+                        ? MercuryBridge.nativeProcess(pipeline, buffers[1], out, mapped)
+                        : NativeBridge.nativeProcess(pipeline, buffers[1], out);
                 frames++;
                 if (rc == 1 && out[NativeBridge.OUT_TRACKED] > 0.5f) {
                     trackedFrames++;
@@ -381,8 +425,8 @@ public final class Cv10HandTrackingService extends Service {
                 if (now - lastLog >= 5_000_000_000L) {
                     lastLog = now;
                     boolean live = latest != null && now - latest.timeNs <= STALE_NS;
-                    status = String.format(Locale.ROOT, "Bare-hand tracking: %d frames, %d tracked%s",
-                            frames, trackedFrames, live ? ", aim pose live" : ", waiting for hand");
+                    status = String.format(Locale.ROOT, "Bare-hand tracking (%s): %d frames, %d tracked%s",
+                            backend, frames, trackedFrames, live ? ", aim pose live" : ", waiting for hand");
                     Log.i(TAG, String.format(Locale.ROOT,
                             "stats frames=%d tracked=%d uvc=%d bright=%d dark=%d mismatch=%d "
                                     + "selfCheck=%.0f L=%.0f R=%.0f live=%d",
@@ -407,7 +451,10 @@ public final class Cv10HandTrackingService extends Service {
                 }
             }
             if (camera != null) camera.release();
-            if (handle != 0) NativeBridge.nativeDestroy(handle);
+            if (handle != 0) {
+                if (useMercury) MercuryBridge.nativeDestroy(handle);
+                else NativeBridge.nativeDestroy(handle);
+            }
             main.post(() -> {
                 if (trackingWorker == job) trackingWorker = null;
                 if (worker == job) {
@@ -419,18 +466,22 @@ public final class Cv10HandTrackingService extends Service {
     }
 
     private File ensureModel(File directory) throws IOException {
-        File model = new File(directory, MODEL_FILE);
-        if (model.isFile() && model.length() == MODEL_BYTES) return model;
+        return ensureAsset(directory, MODEL_ASSET, MODEL_FILE, MODEL_BYTES);
+    }
+
+    private File ensureAsset(File directory, String asset, String name, long expectedBytes) throws IOException {
+        File model = new File(directory, name);
+        if (model.isFile() && model.length() == expectedBytes) return model;
         File staged = File.createTempFile("cv10-hand-model-", ".tmp", directory);
         try {
-            try (InputStream input = getAssets().open(MODEL_ASSET);
+            try (InputStream input = getAssets().open(asset);
                     FileOutputStream output = new FileOutputStream(staged)) {
                 byte[] buffer = new byte[65536];
                 int count;
                 while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
                 output.getFD().sync();
             }
-            if (!staged.renameTo(model)) throw new IOException("Could not store the hand landmarker model.");
+            if (!staged.renameTo(model)) throw new IOException("Could not store the hand model " + asset);
         } finally {
             staged.delete();
         }

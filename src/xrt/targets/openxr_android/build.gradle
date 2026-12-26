@@ -315,6 +315,7 @@ android {
         def mercuryTargets = ["openxr_monado", "monado-service", "cv10-spatial-launcher", "cv10-kit-slam"]
         if (hasOrtAndroid) {
             mercuryTargets.add("t_ht_mercury")
+            mercuryTargets.add("mercury_hand_jni")
         }
         flavor.externalNativeBuild.cmake.targets(*mercuryTargets.toArray(new String[0]))
         flavor.buildConfigField "boolean", "inProcess", "false"
