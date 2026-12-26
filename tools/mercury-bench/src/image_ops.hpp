@@ -40,10 +40,15 @@ void clahe_reference(const std::uint8_t *src, std::uint8_t *dst, int w, int h, i
                      int tiles_y = 8, float clip_limit = 3.0f);
 
 // Fit (sw, sh) into (dw, dh) preserving aspect ratio, center it, fill bars with 0.
-void blackbar(const std::uint8_t *src, int sw, int sh, std::uint8_t *dst, int dw, int dh);
+// Fast integer path when scale is exactly 0.25 with integer top/left offsets
+// (CV10 640x480 -> 160x160: 4:1 box average); otherwise falls back to float bilinear.
+void blackbar(const std::uint8_t *src, int sw, int sh, std::uint8_t *dst, int dw, int dh,
+              Variant v = Variant::Auto);
+void blackbar_reference(const std::uint8_t *src, int sw, int sh, std::uint8_t *dst, int dw, int dh);
 
 // Convert u8 -> float, standardize to mean 0.5 / std 0.25 (1/255 then rescale).
 // Returns false if the input has zero standard deviation (dst untouched).
-bool normalize_grayscale(const std::uint8_t *src, float *dst, int n);
+bool normalize_grayscale(const std::uint8_t *src, float *dst, int n, Variant v = Variant::Auto);
+bool normalize_grayscale_reference(const std::uint8_t *src, float *dst, int n);
 
 } // namespace mercury_bench

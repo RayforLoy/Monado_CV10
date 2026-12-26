@@ -568,7 +568,7 @@ clahe(const std::uint8_t *src, std::uint8_t *dst, int w, int h, int tiles_x, int
 }
 
 void
-blackbar(const std::uint8_t *src, int sw, int sh, std::uint8_t *dst, int dw, int dh)
+blackbar_reference(const std::uint8_t *src, int sw, int sh, std::uint8_t *dst, int dw, int dh)
 {
 	const float scale = std::min(static_cast<float>(dw) / sw, static_cast<float>(dh) / sh);
 	const float inside_w = sw * scale;
@@ -605,8 +605,143 @@ blackbar(const std::uint8_t *src, int sw, int sh, std::uint8_t *dst, int dw, int
 	}
 }
 
+// Exact 4:1 box-average ("scale == 0.25"): bilinear weights are all 0.5 and
+// sampling points are x0 = 4*ox+1, y0 = 4*oy+1 (relative to the image top),
+// so out = (a+b+c+d+2) >> 2. Bit-exact with blackbar_reference on this layout.
+static void
+blackbar_quarter_scalar(const std::uint8_t *src, int sw, std::uint8_t *dst, int dw, int ty, int rows)
+{
+	for (int oy = 0; oy < rows; ++oy) {
+		const std::uint8_t *r0 = src + static_cast<std::size_t>(4 * oy + 1) * sw;
+		const std::uint8_t *r1 = r0 + sw;
+		std::uint8_t *d = dst + static_cast<std::size_t>(ty + oy) * dw;
+		for (int ox = 0; ox < dw; ++ox) {
+			const int x = 4 * ox + 1;
+			d[ox] = static_cast<std::uint8_t>((r0[x] + r0[x + 1] + r1[x] + r1[x + 1] + 2) >> 2);
+		}
+	}
+}
+
+#if MERBENCH_HAVE_NEON
+static inline uint8x8_t
+quarter_avg8(uint8x8_t a, uint8x8_t b, uint8x8_t c, uint8x8_t d)
+{
+	uint16x8_t s = vaddq_u16(vaddl_u8(a, b), vaddl_u8(c, d));
+	s = vshrq_n_u16(vaddq_u16(s, vdupq_n_u16(2)), 2);
+	return vmovn_u16(s);
+}
+
+static void
+blackbar_quarter_neon(const std::uint8_t *src, int sw, std::uint8_t *dst, int dw, int ty, int rows)
+{
+	for (int oy = 0; oy < rows; ++oy) {
+		const std::uint8_t *r0 = src + static_cast<std::size_t>(4 * oy + 1) * sw;
+		const std::uint8_t *r1 = r0 + sw;
+		std::uint8_t *d = dst + static_cast<std::size_t>(ty + oy) * dw;
+		int ox = 0;
+		for (; ox + 16 <= dw; ox += 16) {
+			const uint8x16x4_t a0 = vld4q_u8(r0 + 4 * ox);
+			const uint8x16x4_t a1 = vld4q_u8(r1 + 4 * ox);
+			const uint8x8_t lo = quarter_avg8(vget_low_u8(a0.val[1]), vget_low_u8(a0.val[2]),
+			                                 vget_low_u8(a1.val[1]), vget_low_u8(a1.val[2]));
+			const uint8x8_t hi = quarter_avg8(vget_high_u8(a0.val[1]), vget_high_u8(a0.val[2]),
+			                                  vget_high_u8(a1.val[1]), vget_high_u8(a1.val[2]));
+			vst1q_u8(d + ox, vcombine_u8(lo, hi));
+		}
+		for (; ox < dw; ++ox) {
+			const int x = 4 * ox + 1;
+			d[ox] = static_cast<std::uint8_t>((r0[x] + r0[x + 1] + r1[x] + r1[x + 1] + 2) >> 2);
+		}
+	}
+}
+
+static void
+normalize_stats_neon(const std::uint8_t *src, int n, std::uint64_t &sum, std::uint64_t &sumsq)
+{
+	sum = 0;
+	sumsq = 0;
+	int base = 0;
+	while (base < n) {
+		const int end = std::min(n, base + 8192);
+		uint32x4_t s0 = vdupq_n_u32(0), s1 = vdupq_n_u32(0);
+		uint32x4_t q0 = vdupq_n_u32(0), q1 = vdupq_n_u32(0);
+		int i = base;
+		for (; i + 8 <= end; i += 8) {
+			const uint16x8_t w = vmovl_u8(vld1_u8(src + i));
+			const uint16x4_t wl = vget_low_u16(w);
+			const uint16x4_t wh = vget_high_u16(w);
+			s0 = vaddw_u16(s0, wl);
+			s1 = vaddw_u16(s1, wh);
+			q0 = vaddq_u32(q0, vmull_u16(wl, wl));
+			q1 = vaddq_u32(q1, vmull_u16(wh, wh));
+		}
+		sum += static_cast<std::uint64_t>(vaddvq_u32(vaddq_u32(s0, s1)));
+		sumsq += static_cast<std::uint64_t>(vaddvq_u32(vaddq_u32(q0, q1)));
+		for (; i < end; ++i) {
+			const unsigned v = src[i];
+			sum += v;
+			sumsq += v * v;
+		}
+		base = end;
+	}
+}
+
+static void
+normalize_apply_neon(const std::uint8_t *src, float *dst, int n, float scale, float shift)
+{
+	const float32x4_t vs = vdupq_n_f32(scale);
+	const float32x4_t vo = vdupq_n_f32(shift);
+	int i = 0;
+	for (; i + 16 <= n; i += 16) {
+		const uint8x16_t v = vld1q_u8(src + i);
+		const uint16x8_t lo = vmovl_u8(vget_low_u8(v));
+		const uint16x8_t hi = vmovl_high_u8(v);
+		const uint32x4_t l0 = vmovl_u16(vget_low_u16(lo));
+		const uint32x4_t l1 = vmovl_high_u16(lo);
+		const uint32x4_t h0 = vmovl_u16(vget_low_u16(hi));
+		const uint32x4_t h1 = vmovl_high_u16(hi);
+		vst1q_f32(dst + i, vfmaq_f32(vo, vcvtq_f32_u32(l0), vs));
+		vst1q_f32(dst + i + 4, vfmaq_f32(vo, vcvtq_f32_u32(l1), vs));
+		vst1q_f32(dst + i + 8, vfmaq_f32(vo, vcvtq_f32_u32(h0), vs));
+		vst1q_f32(dst + i + 12, vfmaq_f32(vo, vcvtq_f32_u32(h1), vs));
+	}
+	for (; i < n; ++i) {
+		dst[i] = static_cast<float>(src[i]) * scale + shift;
+	}
+}
+#endif
+
+void
+blackbar(const std::uint8_t *src, int sw, int sh, std::uint8_t *dst, int dw, int dh, Variant v)
+{
+	// Fast integer 4:1 box-average path: scale exactly 0.25, no left offset,
+	// even top bar (CV10 640x480 -> 160x160: ty=20, rows=120).
+	if (sw == 4 * dw && sh % 4 == 0 && sh / 4 <= dh) {
+		const int rows = sh / 4;
+		const int bar = dh - rows;
+		if (bar % 2 == 0) {
+			const int ty = bar / 2;
+			std::memset(dst, 0, static_cast<std::size_t>(dw) * dh);
+			bool use_neon = false;
+#if MERBENCH_HAVE_NEON
+			use_neon = (v == Variant::Auto || v == Variant::Neon);
+#endif
+			(void) v;
+			if (use_neon) {
+#if MERBENCH_HAVE_NEON
+				blackbar_quarter_neon(src, sw, dst, dw, ty, rows);
+#endif
+			} else {
+				blackbar_quarter_scalar(src, sw, dst, dw, ty, rows);
+			}
+			return;
+		}
+	}
+	blackbar_reference(src, sw, sh, dst, dw, dh);
+}
+
 bool
-normalize_grayscale(const std::uint8_t *src, float *dst, int n)
+normalize_grayscale_reference(const std::uint8_t *src, float *dst, int n)
 {
 	double sum = 0.0;
 	double sum_sq = 0.0;
@@ -625,6 +760,51 @@ normalize_grayscale(const std::uint8_t *src, float *dst, int n)
 	const float shift = static_cast<float>(0.5 - (mean * 0.25 / stddev));
 	for (int i = 0; i < n; ++i) {
 		dst[i] = static_cast<float>(src[i] / 255.0) * gain + shift;
+	}
+	return true;
+}
+
+bool
+normalize_grayscale(const std::uint8_t *src, float *dst, int n, Variant v)
+{
+	if (n <= 0) {
+		return false;
+	}
+	std::uint64_t sum = 0;
+	std::uint64_t sumsq = 0;
+	bool use_neon = false;
+#if MERBENCH_HAVE_NEON
+	use_neon = (v == Variant::Auto || v == Variant::Neon);
+#endif
+	(void) v;
+	if (use_neon) {
+#if MERBENCH_HAVE_NEON
+		normalize_stats_neon(src, n, sum, sumsq);
+#endif
+	} else {
+		for (int i = 0; i < n; ++i) {
+			const unsigned x = src[i];
+			sum += x;
+			sumsq += x * x;
+		}
+	}
+	const double mean = static_cast<double>(sum) / 255.0 / n;
+	const double var = static_cast<double>(sumsq) / (255.0 * 255.0) / n - mean * mean;
+	if (var <= 0.0) {
+		return false;
+	}
+	const double stddev = std::sqrt(var);
+	const float gain = static_cast<float>(0.25 / stddev);
+	const float shift = static_cast<float>(0.5 - mean * 0.25 / stddev);
+	const float scale = gain * static_cast<float>(1.0 / 255.0);
+	if (use_neon) {
+#if MERBENCH_HAVE_NEON
+		normalize_apply_neon(src, dst, n, scale, shift);
+#endif
+	} else {
+		for (int i = 0; i < n; ++i) {
+			dst[i] = static_cast<float>(src[i]) * scale + shift;
+		}
 	}
 	return true;
 }
