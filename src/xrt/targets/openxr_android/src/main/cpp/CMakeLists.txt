@@ -17,5 +17,7 @@ if(XRT_MODULE_MERCURY_HANDTRACKING AND TARGET t_ht_mercury)
 	add_library(mercury_hand_jni SHARED mercury_hand_jni.cpp mercury_hand_pipeline.cpp mercury_hand_pipeline.hpp)
 	target_compile_features(mercury_hand_jni PRIVATE cxx_std_17)
 	target_link_libraries(mercury_hand_jni PRIVATE t_ht_mercury aux-includes xrt-interfaces aux_os aux_util aux_math aux_tracking log)
-	target_link_options(mercury_hand_jni PRIVATE -Wl,-z,max-page-size=16384)
+	# Debug info for the statically linked Mercury/kine_lm templates is ~52 MB
+	# (APK weight ~10 MB even after deflate); keep code symbols but drop DWARF.
+	target_link_options(mercury_hand_jni PRIVATE -Wl,-z,max-page-size=16384 -Wl,--strip-debug)
 endif()
