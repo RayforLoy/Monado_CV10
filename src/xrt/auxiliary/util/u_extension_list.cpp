@@ -86,8 +86,20 @@ struct ExtensionSortKey
 	 * 2. Extension type (KHR < EXT < VENDOR < EXPERIMENTAL)
 	 * 3. Alphabetically by full name
 	 */
-	auto
-	operator<=>(const ExtensionSortKey &other) const = default;
+	// NOTE: hand-written instead of `operator<=> = default`; AppleClang 14's
+	// libc++ lacks string_view's spaceship so the defaulted one is deleted.
+	// Same ordering as the comment above.
+	bool
+	operator<(const ExtensionSortKey &other) const
+	{
+		if (api_prefix != other.api_prefix) {
+			return api_prefix < other.api_prefix;
+		}
+		if (type != other.type) {
+			return static_cast<int>(type) < static_cast<int>(other.type);
+		}
+		return name < other.name;
+	}
 };
 
 /*!
@@ -269,8 +281,11 @@ ExtensionListBuilder::sortForExtensions()
 		return;
 	}
 
-	// Sort using our custom comparison function that works with std::string
-	auto cmp = [](const std::string_view a, const std::string_view b) {
+	// Sort using our custom comparison function that works with std::string.
+	// NOTE: takes std::string (not string_view) because AppleClang 14's libc++
+	// cannot instantiate std::sort with a comparator whose parameters need a
+	// user-defined conversion; libstdc++ accepts it. Same semantics either way.
+	auto cmp = [](const std::string &a, const std::string &b) {
 		return get_extension_sort_key(a) < get_extension_sort_key(b);
 	};
 	std::sort(strings.begin(), strings.end(), cmp);

@@ -1201,7 +1201,7 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 		if (frames < 0) {
 			frames = 0;
 		}
-		hgt->tuneable_values.num_frames_before_display = static_cast<size_t>(frames);
+		hgt->tuneable_values.num_frames_before_display = static_cast<uint64_t>(frames);
 	}
 
 	hgt->tuneable_values.dyn_radii_fac.max = 4.0f;
