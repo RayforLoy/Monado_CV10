@@ -84,6 +84,10 @@ if(ANDROID)
     set_target_properties(mercury_bench PROPERTIES
         BUILD_RPATH "\$ORIGIN"
         INSTALL_RPATH "\$ORIGIN")
+    # The QNN AAR's libonnxruntime.so has no NNAPI EP (and no legacy NNAPI C shim).
+    if(ORT_ANDROID_ROOT MATCHES "qnn")
+        target_compile_definitions(mercury_bench PRIVATE MERBENCH_NO_NNAPI=1)
+    endif()
 endif()
 
 # Front-end-only micro bench (median3 + CLAHE), no ORT dependency: small binary

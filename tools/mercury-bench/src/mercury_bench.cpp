@@ -13,13 +13,16 @@
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 #ifdef __ANDROID__
 // NNAPI is deprecated in ORT 1.21+; the C++ wrapper dropped it but the Android
 // lib still exports the C entry point. Declared here so we can A/B it.
+#ifndef MERBENCH_NO_NNAPI
 extern "C" OrtStatus *OrtSessionOptionsAppendExecutionProvider_Nnapi(OrtSessionOptions *options,
                                                                     uint32_t nnapi_flags);
+#endif
 #endif
 
 namespace mercury_bench {
@@ -172,9 +175,12 @@ run_bench(const BenchOptions &opt, BenchResult &out, std::string &err)
 		}
 		Ort::SessionOptions opts;
 		opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-		if (opt.threads > 0) {
+		if (opt.threads > 0 && opt.ep != "qnn") {
 			opts.SetIntraOpNumThreads(opt.threads);
 			opts.SetInterOpNumThreads(1);
+		}
+		if (opt.no_cpu_fallback) {
+			opts.AddConfigEntry("session.disable_cpu_ep_fallback", "1");
 		}
 		if (opt.ep == "xnnpack") {
 			// XNNPACK owns a pthread pool; disable ORT's intra-op spinning to avoid contention.
@@ -182,14 +188,37 @@ run_bench(const BenchOptions &opt, BenchResult &out, std::string &err)
 			const int xnn_threads = opt.xnn_threads > 0 ? opt.xnn_threads : 4;
 			opts.AppendExecutionProvider("XNNPACK", {{"intra_op_num_threads", std::to_string(xnn_threads)}});
 		} else if (opt.ep == "nnapi") {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(MERBENCH_NO_NNAPI)
 			OrtStatus *st = OrtSessionOptionsAppendExecutionProvider_Nnapi(opts, 0);
 			if (st != nullptr) {
 				Ort::Status status(st);
 				throw std::runtime_error("NNAPI EP append failed: " + status.GetErrorMessage());
 			}
 #else
-			throw std::runtime_error("--ep nnapi is only available in the Android build");
+			throw std::runtime_error("--ep nnapi is not available in this build (needs the standard ORT AAR)");
+#endif
+		} else if (opt.ep == "qnn") {
+#ifdef __ANDROID__
+			bool has_qnn = false;
+			for (const auto &p : Ort::GetAvailableProviders()) {
+				if (p == "QNNExecutionProvider") {
+					has_qnn = true;
+				}
+			}
+			if (!has_qnn) {
+				throw std::runtime_error(
+				    "--ep qnn requires libonnxruntime with QNN EP (onnxruntime-android-qnn AAR)");
+			}
+			std::unordered_map<std::string, std::string> qnn;
+			for (const auto &kv : opt.qnn_opts) {
+				qnn[kv.first] = kv.second;
+			}
+			if (qnn.find("backend_type") == qnn.end()) {
+				qnn["backend_type"] = "htp";
+			}
+			opts.AppendExecutionProvider("QNN", qnn);
+#else
+			throw std::runtime_error("--ep qnn is only available in the Android build");
 #endif
 		} else if (opt.ep != "cpu" && !opt.ep.empty()) {
 			throw std::runtime_error("unsupported --ep: " + opt.ep);

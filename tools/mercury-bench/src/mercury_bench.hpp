@@ -4,6 +4,8 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace mercury_bench {
 
@@ -14,8 +16,11 @@ struct BenchOptions {
 	int iters = 30;
 	int warmups = 5;
 	int threads = 0; // 0 = ORT default
-	std::string ep = "cpu"; // cpu | xnnpack | nnapi
+	std::string ep = "cpu"; // cpu | xnnpack | nnapi | qnn
 	int xnn_threads = 0;    // XNNPACK internal pool (0 = 4)
+	// QNN EP provider options (KEY=VALUE); e.g. backend_path, htp_performance_mode.
+	std::vector<std::pair<std::string, std::string>> qnn_opts;
+	bool no_cpu_fallback = false; // session.disable_cpu_ep_fallback=1 (verify full EP coverage)
 	bool enhance = true;
 	bool info_only = false; // print model I/O info and exit
 };

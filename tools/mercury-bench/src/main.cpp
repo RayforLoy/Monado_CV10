@@ -17,8 +17,10 @@ usage(const char *argv0)
 	             "  --iters N        timed iterations (default 30)\n"
 	             "  --warmups N      untimed warmup iterations (default 5)\n"
 	             "  --threads N      ORT intra-op threads (0 = ORT default)\n"
-	             "  --ep NAME        execution provider: cpu (default) | xnnpack | nnapi\n"
+	             "  --ep NAME        execution provider: cpu (default) | xnnpack | nnapi | qnn\n"
 	             "  --xnn-threads N  XNNPACK internal pool size (default 4)\n"
+	             "  --qnn-opt KEY=VAL  QNN EP provider option (repeatable; default backend_type=htp)\n"
+	             "  --no-cpu-fallback  set session.disable_cpu_ep_fallback=1 (fail if any node not on EP)\n"
 	             "  --no-enhance     skip median3 + CLAHE front-end\n"
 	             "  --info           print model I/O names and shapes, then exit\n"
 	             "  --label STR      device label for the report (host / android / ...)\n"
@@ -86,6 +88,16 @@ main(int argc, char **argv)
 			opt.ep = next();
 		} else if (a == "--xnn-threads") {
 			opt.xnn_threads = std::max(0, std::atoi(next()));
+		} else if (a == "--qnn-opt") {
+			std::string kv = next();
+			const auto eq = kv.find('=');
+			if (eq == std::string::npos || eq == 0) {
+				std::fprintf(stderr, "--qnn-opt expects KEY=VALUE, got: %s\n", kv.c_str());
+				return 2;
+			}
+			opt.qnn_opts.emplace_back(kv.substr(0, eq), kv.substr(eq + 1));
+		} else if (a == "--no-cpu-fallback") {
+			opt.no_cpu_fallback = true;
 		} else if (a == "--json") {
 			opt.json_out = next();
 		} else if (a == "--label") {
