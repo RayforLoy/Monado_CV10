@@ -23,6 +23,8 @@ usage(const char *argv0)
 	             "  --no-cpu-fallback  set session.disable_cpu_ep_fallback=1 (fail if any node not on EP)\n"
 	             "  --no-enhance     skip median3 + CLAHE front-end\n"
 	             "  --info           print model I/O names and shapes, then exit\n"
+	             "  --verbose        ORT verbose logging (EP node placement diagnostics)\n"
+	             "  --profile FILE   enable ORT profiling and write chrome trace JSON\n"
 	             "  --label STR      device label for the report (host / android / ...)\n"
 	             "  --json FILE      write JSON report\n",
 	             argv0);
@@ -104,6 +106,10 @@ main(int argc, char **argv)
 			label = next();
 		} else if (a == "--no-enhance") {
 			opt.enhance = false;
+		} else if (a == "--profile") {
+			opt.profile_out = next();
+		} else if (a == "--verbose") {
+			opt.verbose = true;
 		} else if (a == "--info") {
 			opt.info_only = true;
 		} else if (a == "-h" || a == "--help") {

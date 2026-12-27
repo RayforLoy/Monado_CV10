@@ -164,7 +164,7 @@ run_bench(const BenchOptions &opt, BenchResult &out, std::string &err)
 	}
 
 	try {
-		Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "mercury_bench");
+		Ort::Env env(opt.verbose ? ORT_LOGGING_LEVEL_VERBOSE : ORT_LOGGING_LEVEL_WARNING, "mercury_bench");
 		{
 			const auto provs = Ort::GetAvailableProviders();
 			std::printf("ort providers:");
@@ -178,6 +178,9 @@ run_bench(const BenchOptions &opt, BenchResult &out, std::string &err)
 		if (opt.threads > 0 && opt.ep != "qnn") {
 			opts.SetIntraOpNumThreads(opt.threads);
 			opts.SetInterOpNumThreads(1);
+		}
+		if (!opt.profile_out.empty()) {
+			opts.EnableProfiling(opt.profile_out.c_str());
 		}
 		if (opt.no_cpu_fallback) {
 			opts.AddConfigEntry("session.disable_cpu_ep_fallback", "1");

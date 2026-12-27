@@ -23,6 +23,8 @@ struct BenchOptions {
 	bool no_cpu_fallback = false; // session.disable_cpu_ep_fallback=1 (verify full EP coverage)
 	bool enhance = true;
 	bool info_only = false; // print model I/O info and exit
+	bool verbose = false;   // ORT verbose logging (EP node placement diagnostics)
+	std::string profile_out; // optional ORT profiling JSON path (see kernel providers)
 };
 
 struct StageStats {
