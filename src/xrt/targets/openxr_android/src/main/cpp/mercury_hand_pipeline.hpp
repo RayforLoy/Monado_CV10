@@ -15,8 +15,9 @@
  * because CameraToHmd in the service is calibrated for the latter.
  *
  * Pinch uses hg_pinch.hpp (Mercury palm wrist -> middle proximal, dual image /
- * 3D ratio gate) fed with Mercury frame joints. Gestures are not classified
- * on this path (gesture ids stay 0); aim and pinch are unaffected.
+ * 3D ratio gate) fed with Mercury frame joints. Gestures use hg_gesture.hpp
+ * (rule-based classifier + majority-vote stabilizer, the same ids cv10_hand.c
+ * consumes); they are emitted on tracked bright frames and reset on loss.
  */
 #pragma once
 
@@ -98,6 +99,9 @@ private:
 	// Non-PinchGate type would pull the header into every caller; keep it opaque.
 	struct PinchState;
 	PinchState *pinch_ = nullptr;
+
+	struct GestureState;
+	GestureState *gestures_ = nullptr;
 
 	std::vector<std::uint8_t> left_;
 	std::vector<std::uint8_t> right_;

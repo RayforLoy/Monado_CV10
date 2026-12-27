@@ -14,12 +14,18 @@
 #include <new>
 #include <vector>
 
+#include "hg_gesture.hpp"
 #include "hg_interface.h"
 #include "hg_pinch.hpp"
 #include "tracking/t_hand_tracking.h"
 #include "xrt/xrt_frame.h"
 
 namespace hvrg {
+
+struct MercuryHandPipeline::GestureState
+{
+	xrt::tracking::hand::mercury::GestureStabilizer stabilizer;
+};
 
 struct MercuryHandPipeline::PinchState
 {
@@ -209,6 +215,8 @@ MercuryHandPipeline::shutdown()
 	}
 	delete pinch_;
 	pinch_ = nullptr;
+	delete gestures_;
+	gestures_ = nullptr;
 }
 
 bool
@@ -267,6 +275,7 @@ MercuryHandPipeline::init(const std::string &models_dir, const std::string &cali
 	calib_ = calib;
 	sync_ = sync;
 	pinch_ = new PinchState();
+	gestures_ = new GestureState();
 	left_.resize(kPlaneBytes);
 	right_.resize(kPlaneBytes);
 	processed_ = 0;
@@ -277,7 +286,8 @@ MercuryHandPipeline::init(const std::string &models_dir, const std::string &cali
 int
 MercuryHandPipeline::process(const std::uint8_t *raw, std::size_t size, std::int64_t timestamp_ns, float *out)
 {
-	if (sync_ == nullptr || pinch_ == nullptr || raw == nullptr || out == nullptr || size != kFrameBytes) {
+	if (sync_ == nullptr || pinch_ == nullptr || gestures_ == nullptr || raw == nullptr || out == nullptr ||
+	    size != kFrameBytes) {
 		return -1;
 	}
 	std::memset(out, 0, sizeof(float) * kOutSize);
@@ -372,9 +382,49 @@ MercuryHandPipeline::process(const std::uint8_t *raw, std::size_t size, std::int
 		out[kOutIndexZ] = index_tip[2];
 		out[kOutGapMm] = std::sqrt(gx * gx + gy * gy + gz * gz) * 1000.0f;
 		out[kOutPalmLenMm] = std::sqrt(px * px + py * py + pz * pz) * 1000.0f;
-		// No gesture classifier on the Mercury path yet.
-		out[kOutGestureRaw] = 0.0f;
-		out[kOutGestureStable] = 0.0f;
+		// Rule-based gesture classification on the same 21-point layout
+		// hand-pointer's MediaPipe path used. Mercury joints are mapped to
+		// wrist / thumb CMC..TIP / index..little MCP..TIP; METACARPAL joints
+		// sit inside the palm and are not part of the 21-point layout. The
+		// classifier assumes y grows downwards, which to_optical() provides.
+		std::array<xrt::tracking::hand::mercury::GestureVec3, 21> landmarks = {};
+		std::array<bool, 21> gesture_valid = {};
+		static constexpr enum xrt_hand_joint kGestureJoints[21] = {
+		    XRT_HAND_JOINT_WRIST,              // 0
+		    XRT_HAND_JOINT_THUMB_METACARPAL,   // 1  thumb CMC
+		    XRT_HAND_JOINT_THUMB_PROXIMAL,     // 2  thumb MCP
+		    XRT_HAND_JOINT_THUMB_DISTAL,       // 3  thumb IP
+		    XRT_HAND_JOINT_THUMB_TIP,          // 4
+		    XRT_HAND_JOINT_INDEX_PROXIMAL,     // 5  index MCP
+		    XRT_HAND_JOINT_INDEX_INTERMEDIATE, // 6  PIP
+		    XRT_HAND_JOINT_INDEX_DISTAL,       // 7  DIP
+		    XRT_HAND_JOINT_INDEX_TIP,          // 8
+		    XRT_HAND_JOINT_MIDDLE_PROXIMAL,    // 9  middle MCP
+		    XRT_HAND_JOINT_MIDDLE_INTERMEDIATE,// 10 PIP
+		    XRT_HAND_JOINT_MIDDLE_DISTAL,      // 11 DIP
+		    XRT_HAND_JOINT_MIDDLE_TIP,         // 12
+		    XRT_HAND_JOINT_RING_PROXIMAL,      // 13 ring MCP
+		    XRT_HAND_JOINT_RING_INTERMEDIATE,  // 14 PIP
+		    XRT_HAND_JOINT_RING_DISTAL,        // 15 DIP
+		    XRT_HAND_JOINT_RING_TIP,           // 16
+		    XRT_HAND_JOINT_LITTLE_PROXIMAL,    // 17 little MCP
+		    XRT_HAND_JOINT_LITTLE_INTERMEDIATE,// 18 PIP
+		    XRT_HAND_JOINT_LITTLE_DISTAL,      // 19 DIP
+		    XRT_HAND_JOINT_LITTLE_TIP,         // 20
+		};
+		for (int i = 0; i < 21; ++i) {
+			const auto pt = to_optical(joint(*hand, kGestureJoints[i]));
+			landmarks[static_cast<std::size_t>(i)] = {pt[0], pt[1], pt[2]};
+			gesture_valid[static_cast<std::size_t>(i)] = 1;
+		}
+		const auto gesture_result = xrt::tracking::hand::mercury::classify_gesture(landmarks, gesture_valid);
+		const auto gesture_decision = gestures_->stabilizer.update(gesture_result, timestamp_ns);
+		out[kOutGestureRaw] = static_cast<float>(static_cast<int>(gesture_result.gesture));
+		out[kOutGestureStable] = static_cast<float>(static_cast<int>(gesture_decision.gesture));
+	} else {
+		// Hand lost on a bright frame: let the vote window coast on just like
+		// the MediaPipe JNI does; raw/stable outputs stay 0 for this frame.
+		gestures_->stabilizer.update_missing(timestamp_ns);
 	}
 
 	const auto pinch_event = pinch_->gate.update(sample);
