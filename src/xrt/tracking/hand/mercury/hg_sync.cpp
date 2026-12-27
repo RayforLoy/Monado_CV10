@@ -10,6 +10,7 @@
  */
 
 #include "hg_sync.hpp"
+#include <cstdlib>
 #include "hg_image_math.inl"
 #include "tracking/t_hand_tracking.h"
 #include "util/u_box_iou.hpp"
@@ -1164,6 +1165,14 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 	hgt->views[1].view = 1;
 
 	int num_threads = 4;
+	// Diagnostic override: replay tests set MERCURY_WORKER_THREADS=1 to avoid
+	// the multi-view worker race that makes output nondeterministic under load.
+	if (const char *worker_threads_env = getenv("MERCURY_WORKER_THREADS")) {
+		const int parsed = atoi(worker_threads_env);
+		if (parsed >= 1 && parsed <= 8) {
+			num_threads = parsed;
+		}
+	}
 	hgt->pool = u_worker_thread_pool_create(num_threads - 1, num_threads, "Hand Tracking");
 	hgt->group = u_worker_group_create(hgt->pool);
 

@@ -6,7 +6,11 @@
 # REJECTED or ABORTED (the L3 capture directory keeps failed takes alongside
 # the 12 suite clips).
 # Env: MERCURY_MODELS overrides the default models directory.
+#      MERCURY_WORKER_THREADS defaults to 1 here for deterministic replay; the
+#      tracker's multi-view worker threads otherwise make results run-to-run
+#      nondeterministic under load (set to 4 to reproduce production threading).
 set -euo pipefail
+export MERCURY_WORKER_THREADS="${MERCURY_WORKER_THREADS:-1}"
 
 if [ "$#" -lt 3 ]; then
     echo "usage: $0 <calibration.bin> <out-dir> <clip.hvrds|dir>..." >&2
