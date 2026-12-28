@@ -38,6 +38,8 @@ struct hg_tuneable_values
 	bool scribble_keypoint_model_outputs = false;
 	bool scribble_optimizer_outputs = true;
 	bool always_run_detection_model = false;
+	//! Cached from MERCURY_ENHANCE on the main thread during init; read by detection workers.
+	bool enable_enhance = true;
 	bool optimize_hand_size = true;
 	int max_num_outside_view = 6;
 	uint64_t num_frames_before_display = 10;

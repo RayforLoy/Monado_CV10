@@ -1165,8 +1165,7 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 	hgt->views[1].view = 1;
 
 	int num_threads = 4;
-	// Diagnostic override: replay tests set MERCURY_WORKER_THREADS=1 to avoid
-	// the multi-view worker race that makes output nondeterministic under load.
+	// Diagnostic override for worker count (default matches production: 4).
 	if (const char *worker_threads_env = getenv("MERCURY_WORKER_THREADS")) {
 		const int parsed = atoi(worker_threads_env);
 		if (parsed >= 1 && parsed <= 8) {
@@ -1201,6 +1200,10 @@ t_hand_tracking_sync_mercury_create(struct t_stereo_camera_calibration *calib,
 
 	u_var_add_bool(hgt, &hgt->tuneable_values.new_user_event, "Estimate hand sizes");
 
+	// Read MERCURY_ENHANCE on the creating thread before any detection worker can call it;
+	// DEBUG_GET_ONCE_* uses a non-atomic guard and races (one view skipped enhancement) when
+	// two detection workers hit it concurrently on the first frame.
+	hgt->tuneable_values.enable_enhance = mercury_get_enable_enhance();
 	hgt->tuneable_values.optimize_hand_size = debug_get_bool_option_mercury_optimize_hand_size();
 	hgt->tuneable_values.enable_depth_smoothing = debug_get_bool_option_mercury_depth_smoothing();
 	hgt->tuneable_values.enable_framerate_based_smoothing =

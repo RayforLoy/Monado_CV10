@@ -358,6 +358,10 @@ public:
 };
 
 
+//! Reads MERCURY_ENHANCE; call only on the creating thread (lazy DEBUG_GET_ONCE_* is not thread-safe).
+bool
+mercury_get_enable_enhance();
+
 void
 init_hand_detection(HandTracking *hgt, onnx_state *wrap);
 

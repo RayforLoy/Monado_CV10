@@ -24,6 +24,12 @@ using namespace xrt::auxiliary::onnx;
 
 DEBUG_GET_ONCE_BOOL_OPTION(mercury_enable_enhance, "MERCURY_ENHANCE", true)
 
+bool
+mercury_get_enable_enhance()
+{
+	return debug_get_bool_option_mercury_enable_enhance();
+}
+
 static inline int
 argmax(const float *data, int size)
 {
@@ -215,7 +221,7 @@ run_hand_detection_unsafe(hand_detection_run_info *info)
 	    orig_data.rows,                                //
 	    cvcompat::mat_stride(orig_data),               //
 	    static_cast<int>(view->camera_info.camera_orientation), //
-	    debug_get_bool_option_mercury_enable_enhance(),
+	    hgt->tuneable_values.enable_enhance,
 	    binned_uint8.data,                             //
 	    static_cast<float *>(state->wraps[0].data),    //
 	    kDetectionInputSize,                           //
