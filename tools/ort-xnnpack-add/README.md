@@ -28,11 +28,13 @@ EP with layout transposes.
 
 - Numeric vs CPU EP (64 frames): DetNet max abs diff 5.4e-6; KeyNet heatmap
   2.3e-6, extras 1.3e-5; 21-joint soft-argmax centroid diff 0.00000 px.
-- Replay A/B (single worker thread, `MERCURY_WORKER_THREADS=1`): XNNPACK with
-  Add on XNNPACK vs Add forced back to CPU is bit-identical in pipeline outputs
-  on 4 representative clips (Δgap = 0 mm, tracked/pinched/gesture diffs 0).
-  Differences vs pure CPU EP come from XNNPACK convolution numerics (~1e-5
-  perturbation amplified by the LM solver), not from Add.
+- Replay A/B: XNNPACK with Add on XNNPACK vs Add forced back to CPU is
+  bit-identical in pipeline outputs on 4 representative clips (Δgap = 0 mm,
+  tracked/pinched/gesture diffs 0). Differences vs pure CPU EP come from
+  XNNPACK convolution numerics (~1e-5 perturbation amplified by the LM solver),
+  not from Add. Replay is deterministic at the production default worker count
+  (4) now that the `MERCURY_ENHANCE` once-init race is fixed
+  (`hand-pointer/docs/l3-worker-race-2026-12-28.md`).
 
 ## Build notes
 
@@ -57,8 +59,16 @@ PATCH_COMMAND in that mode).
   compatible, opset 13+ only; no QDQ/int8/fp16/rank-variable Add, no Clip
   fusion yet.
 - `MERCURY_WORKER_THREADS` (in `src/xrt/tracking/hand/mercury/hg_sync.cpp`,
-  default 4) was added to work around a pre-existing multi-view worker race:
-  replay output is only deterministic with `MERCURY_WORKER_THREADS=1`.
-  `tools/mercury-replay/scripts/run_l3_suite.sh` defaults it to 1.
-- Device latency benefit is not measured yet (phone offline); host x86_64
-  timings are not representative of arm64.
+  default 4) is a diagnostic override; the previous non-determinism was the
+  `DEBUG_GET_ONCE_BOOL_OPTION(mercury_enable_enhance, ...)` lazy-init race, fixed
+  on 2026-12-28 (`hand-pointer/docs/l3-worker-race-2026-12-28.md`).
+- On-device measurement (PGM10 / Android 16, `mercury_bench --ep xnnpack`):
+  with the Add kernel, ORT/xnn 4 threads gives total p50 4.01–4.14 ms
+  (det 1.20–1.23, kpt 2.25–2.34) vs 7.08–7.97 ms best on the stock lib and
+  11.77 ms CPU EP; t>=6 regresses sharply. Profile confirms 10 DetNet Adds execute
+  on `XnnpackExecutionProvider`. Details in
+  `hand-pointer/docs/l3-xnnpack-add-kernel-2026-12-27.md` §5.
+- Android APK packaging: `src/xrt/targets/openxr_android/build.gradle` prefers
+  `tools/mercury-bench/third_party/onnxruntime-android-add` (built
+  `libonnxruntime.so` + headers) over the stock AAR and
+  `src/xrt/auxiliary/onnx/onnx_wrapper.cpp` now uses XNNPACK with 4 threads.
