@@ -29,9 +29,10 @@ OnnxWrapper::OnnxWrapper(enum u_logging_level log_level, std::string path, std::
 
 	ORT_SAFE(*this, SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL));
 
-	// Gate 2 (hand-pointer docs/gate2-bench-report-2026-12-26.md): on the
-	// Android arm64 device XNNPACK with 2 threads cuts Mercury inference from
-	// ~9.9 ms (CPU, 3 threads) to ~7.8 ms p50. XNNPACK owns its own pool, so
+	// Gate 2 (hand-pointer docs/l3-xnnpack-add-kernel-2026-12-27.md §5): with
+	// the XNNPACK EP Add kernel on the Android arm64 device, 4 threads is the
+	// best config (total p50 ~4.0 ms vs ~7.5 ms best on the old lib, where Add
+	// fell back to CPU and 4 threads regressed). XNNPACK owns its own pool, so
 	// ORT spinning is disabled to avoid contention when it is selected.
 	// MERCURY_ORT_EP=cpu switches back; MERCURY_ORT_THREADS overrides threads.
 	const char *ep_env = std::getenv("MERCURY_ORT_EP");
@@ -41,7 +42,7 @@ OnnxWrapper::OnnxWrapper(enum u_logging_level log_level, std::string path, std::
 #else
 	use_xnnpack = ep_env != nullptr && std::strcmp(ep_env, "xnnpack") == 0;
 #endif
-	int threads = use_xnnpack ? 2 : 1;
+	int threads = use_xnnpack ? 4 : 1;
 	if (const char *threads_env = std::getenv("MERCURY_ORT_THREADS")) {
 		const int parsed = std::atoi(threads_env);
 		if (parsed > 0) {
