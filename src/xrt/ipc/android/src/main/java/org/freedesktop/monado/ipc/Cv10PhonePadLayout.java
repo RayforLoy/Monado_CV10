@@ -15,8 +15,8 @@ public final class Cv10PhonePadLayout {
     static final int SCREENSHOT = 16, CONTROL_COUNT = 17;
     private static final int RIGHT_BUTTONS = (1 << A) | (1 << B) | (1 << GRIP_R) | (1 << LATCH_R);
     private static final int LEFT_BUTTONS = (1 << X) | (1 << Y) | (1 << GRIP_L) | (1 << LATCH_L);
-    private static final int COMMON = (1 << JOYSTICK) | (1 << STICK) |
-            (1 << VOLUME) | (1 << HOME) | (1 << SCREENSHOT);
+    private static final int COMMON = (1 << JOYSTICK) | (1 << TRIGGER) | (1 << STICK) |
+            (1 << VOLUME) | (1 << SCREENSHOT);
     static final int[] OPTIONAL = {TRIGGER, MENU, STICK, HOME, A, B, X, Y, GRIP_R, LATCH_R, GRIP_L, LATCH_L, SCREENSHOT};
     static final int[] KEY_CHOICES = {-1, TRIGGER, MENU, STICK, HOME, A, B, X, Y, GRIP_R, LATCH_R, GRIP_L, LATCH_L};
     private static final int DEFAULT_TRIGGER = 180, DEFAULT_BUTTONS = 56, DEFAULT_ORDER = 0xe4;
@@ -40,7 +40,11 @@ public final class Cv10PhonePadLayout {
                 int[] values = new int[parts.length];
                 try {
                     for (int i = 0; i < values.length; i++) values[i] = Integer.parseInt(parts[i]);
-                    return fromWire(values);
+                    Cv10PhonePadLayout layout = fromWire(values);
+                    // The slot decides the hand; a stale hand flag in the stored
+                    // profile must not flip the layout to the opposite hand.
+                    layout.values[HAND] = right ? 1 : 0;
+                    return layout;
                 } catch (NumberFormatException e) {
                     // Fall back to the previous layout if the stored profile is malformed.
                 }
@@ -78,6 +82,16 @@ public final class Cv10PhonePadLayout {
         result.values[2] = seen == (0xf << MENU) ? wire[2] & 0xff : DEFAULT_ORDER;
         result.values[ENABLED] |= (1 << JOYSTICK) | (1 << VOLUME);
         result.values[ENABLED] &= ~((1 << CENTER) | (1 << HIDE));
+        // Symmetric hands: A/B + Home on the right, X/Y + Menu on the left.
+        // Migrate old left layouts in place, keeping the button's placement.
+        if (!result.right() && result.enabled(HOME) && !result.enabled(MENU)) {
+            int[] homePlacement = result.placement(HOME);
+            int[] menuPlacement = result.placement(MENU);
+            result.enable(HOME, false);
+            result.enable(MENU, true);
+            result.restorePlacement(HOME, menuPlacement);
+            result.restorePlacement(MENU, homePlacement);
+        }
         return result;
     }
 
@@ -149,7 +163,7 @@ public final class Cv10PhonePadLayout {
         boolean right = right();
         Arrays.fill(values, 0);
         values[HAND] = right ? 1 : 0;
-        values[ENABLED] = COMMON | (right ? RIGHT_BUTTONS : LEFT_BUTTONS);
+        values[ENABLED] = COMMON | (right ? RIGHT_BUTTONS | (1 << HOME) : LEFT_BUTTONS | (1 << MENU));
         values[UP] = TRIGGER;
         values[UP + 1] = TRIGGER;
         values[0] = DEFAULT_TRIGGER;

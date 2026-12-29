@@ -8,6 +8,7 @@ import java.nio.ByteOrder;
 /** Applies the locator and controller calibrations to the OEM hand model. */
 final class Cv10KitHandParameters {
     static final int SIZE = 0x1c38;
+    static final int THREE_DOF_SIZE = 0x358;
     private static final int HAND_STRIDE = 0xc18;
     private static final int CAMERA_BLOCK = 0x1868;
     private static final int HEAD_IMU = 0x1bb0;
@@ -31,6 +32,21 @@ final class Cv10KitHandParameters {
         return params.array();
     }
 
+    /** Official 3DoF handler config (856 bytes) with the per-hand IMU calibration blocks. */
+    static byte[] encodeThreeDof(Cv10KitCalibration.HandCalibration left, Cv10KitCalibration.HandCalibration right)
+            throws IOException {
+        ByteBuffer params = ByteBuffer.allocate(THREE_DOF_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        if (left != null) {
+            putSensor(params, 0x0f4, left.imu.accelScale, left.imu.accelMisalignment, left.imu.accelBias);
+            putSensor(params, 0x124, left.imu.gyroScale, left.imu.gyroMisalignment, left.imu.gyroBias);
+        }
+        if (right != null) {
+            putSensor(params, 0x29c, right.imu.accelScale, right.imu.accelMisalignment, right.imu.accelBias);
+            putSensor(params, 0x2cc, right.imu.gyroScale, right.imu.gyroMisalignment, right.imu.gyroBias);
+        }
+        return params.array();
+    }
+
     private static void putHand(ByteBuffer params, int base, Cv10KitCalibration.HandCalibration hand)
             throws IOException {
         Cv10KitCalibration.ImuCalibration imu = hand.imu;
@@ -47,13 +63,26 @@ final class Cv10KitHandParameters {
         params.putDouble(base + 0x188, imu.gyroBiasSigma);
         params.putDouble(base + 0x190, imu.accelNoiseSigma);
         params.putDouble(base + 0x198, imu.accelBiasSigma);
-        for (int i = 0; i < hand.ledPositions.length; i++) {
-            // Preserve the OEM model's LED indices, normals and bounding box.
-            putFloats(params, base + 0x1a8 + i * 0x1c, hand.ledPositions[i]);
+        if (hasLedPositions(hand.ledPositions)) {
+            for (int i = 0; i < hand.ledPositions.length; i++) {
+                // Preserve the OEM model's LED indices, normals and bounding box.
+                putFloats(params, base + 0x1a8 + i * 0x1c, hand.ledPositions[i]);
+            }
         }
         for (int i = 0; i < hand.imuToHandle.length; i++) {
             params.putDouble(base + 0x810 + i * Double.BYTES, hand.imuToHandle[i]);
         }
+    }
+
+    private static boolean hasLedPositions(double[][] positions) {
+        // Some controllers store an all-zero LED block and rely on the factory template.
+        int plausible = 0;
+        for (double[] position : positions) {
+            double maxAbs = Math.max(Math.abs(position[0]),
+                    Math.max(Math.abs(position[1]), Math.abs(position[2])));
+            if (maxAbs >= 0.005 && maxAbs <= 0.5) plausible++;
+        }
+        return plausible >= 8;
     }
 
     private static void putSensor(ByteBuffer params, int offset, double[] scale, double[] misalignment, double[] bias)

@@ -11,7 +11,11 @@ public final class Cv10RenderSettings {
     public static final int HUAWEI_CENTER_EYE_SIZE = 3200;
     private static final int DEFAULT_SUPERSAMPLING_EYE_SIZE = 2240;
     public static final String SUPERSAMPLING_EYE_SIZE = "supersampling_eye_size";
-    public static final String ENABLE_ENHANCED_RENDER_MODE = "enableEnhancedRenderMode";
+
+    /** Highest frames per second the runtime paces to; zero (the default) means no cap. */
+    public static final String FPS_CAP = "fps_cap";
+
+    public static final int[] FPS_CAPS = {0, 30, 35, 45, 60};
 
     private Cv10RenderSettings() {}
 
@@ -29,7 +33,12 @@ public final class Cv10RenderSettings {
         return isSupportedEyeSize(size) ? size : 0;
     }
 
-    public static boolean readEnhancedRenderMode(SharedPreferences preferences) {
-        return preferences.getBoolean(ENABLE_ENHANCED_RENDER_MODE, true);
+    public static int readFpsCap(SharedPreferences preferences) {
+        int cap = preferences.getInt(FPS_CAP, 0);
+        for (int supported : FPS_CAPS) {
+            if (cap == supported) return cap;
+        }
+        return 0;
     }
+
 }

@@ -18,6 +18,7 @@
 #include "server/ipc_server_mainloop_android.h"
 #include "util/u_logging.h"
 
+#include <android/log.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 
@@ -186,6 +187,7 @@ private:
 	        {
 	            .window_title = "Monado Android Service",
 	            .open = U_DEBUG_GUI_OPEN_NEVER,
+	            .create_scene = nullptr,
 	        },
 	    .exit_on_disconnect = false,
 	    .no_stdin = false,
@@ -237,7 +239,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_freedesktop_monado_openxr_1runtime_Cv10ControllerLauncherInput_nativeRequestViewRecenter(JNIEnv *, jclass, jlong time_ns)
 {
 	android_globals_set_cv10_home_time_ns(time_ns);
-	U_LOG_I("CF20 Home requested local-space recenter");
+	__android_log_print(ANDROID_LOG_INFO, "MonadoCV10", "Home recenter requested t=%lld", (long long)time_ns);
+	U_LOG_I("Home requested local-space recenter");
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -250,9 +253,10 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_freedesktop_monado_ipc_MonadoImpl_nativeSetCv10RenderSettings(JNIEnv *,
                                                                     jclass,
                                                                     jint eye_size,
-                                                                    jboolean enhanced_render_mode)
+                                                                    jboolean enhanced_render_mode,
+                                                                    jint fps_cap)
 {
-	android_globals_set_cv10_render_settings(eye_size, enhanced_render_mode == JNI_TRUE);
+	android_globals_set_cv10_render_settings(eye_size, enhanced_render_mode == JNI_TRUE, fps_cap);
 }
 
 extern "C" JNIEXPORT void JNICALL

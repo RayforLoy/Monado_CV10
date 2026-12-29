@@ -77,12 +77,11 @@ base_remove_activity_lifecycle_callback(struct xrt_instance_android *xinst_andro
                                         void *userdata)
 {
 	struct android_instance_base *aib = android_instance_base(xinst_android);
-	int ret = 0;
-	if (aib->lifecycle_callbacks != NULL) {
-		// We expect 1 to be returned, to remove the callback we previously added
-		ret = android_lifecycle_callbacks_remove_callback(aib->lifecycle_callbacks, callback, event_mask,
-		                                                  userdata);
+	if (aib->lifecycle_callbacks == NULL) {
+		return XRT_SUCCESS; // nothing was registered (container unavailable)
 	}
+	int ret = android_lifecycle_callbacks_remove_callback(aib->lifecycle_callbacks, callback, event_mask,
+	                                                      userdata);
 
 	return ret > 0 ? XRT_SUCCESS : XRT_ERROR_ANDROID;
 }
@@ -141,7 +140,11 @@ android_instance_base_init(struct android_instance_base *aib,
 	aib->lifecycle_callbacks = android_lifecycle_callbacks_create(&aib->base);
 
 	if (aib->lifecycle_callbacks == NULL) {
-		return XRT_ERROR_ALLOCATION;
+		// Optional: clients whose classpath lacks classes the runtime
+		// APK's listener needs (e.g. older Kotlin stdlib) end up here.
+		// Session lifecycle still works via the IPC service for
+		// out-of-process runtimes, so don't fail instance creation.
+		U_LOG_W("No lifecycle callbacks container; continuing without activity lifecycle events");
 	}
 	return XRT_SUCCESS;
 }

@@ -97,12 +97,17 @@ oxr_check_android_extensions(struct oxr_logger *log,
                              const XrInstanceCreateInfo *createInfo,
                              const struct oxr_extension_status *extensions)
 {
-	// We need the XR_KHR_android_create_instance extension.
+	// We need the XR_KHR_android_create_instance extension, unless the
+	// loader already supplied a VM and context through
+	// xrInitializeLoaderKHR (as Unity/OVRPlugin clients do). Some
+	// clients (Meta's loader port) do neither; warn and continue
+	// rather than failing instance creation outright.
 	if (!extensions->KHR_android_create_instance) {
-		return oxr_error(log, XR_ERROR_INITIALIZATION_FAILED,
-		                 "(createInfo->enabledExtensionNames) "
-		                 "Mandatory platform-specific extension " XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME
-		                 " not specified");
+		if (android_globals_get_vm() != NULL && android_globals_get_context() != NULL) {
+			return XR_SUCCESS;
+		}
+		oxr_log(log, "XR_KHR_android_create_instance not specified and no loader globals; continuing without it");
+		return XR_SUCCESS;
 	}
 
 	{

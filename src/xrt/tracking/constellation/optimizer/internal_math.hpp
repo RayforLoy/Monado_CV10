@@ -11,6 +11,8 @@
 
 #include "tracking/t_camera_models.hpp"
 
+#include "util/u_pinned.hpp"
+
 #include "math/m_eigen_interop.hpp"
 #include "math/m_quatexpmap.hpp"
 #include "math/m_quatexpmap_bigceres.hpp"
@@ -26,9 +28,13 @@
 #include "pose_optimize.hpp"
 #include "math.hpp"
 
+#include <cassert>
 #include <ceres/crs_matrix.h>
-#include <cstring>
 #include <cmath>
+#include <cstring>
+#include <map>
+#include <span>
+#include <vector>
 
 
 namespace xrt::tracking::constellation::optimizer {
@@ -131,6 +137,26 @@ public: // Methods
 	}
 
 	/*!
+	 * Returns the data as an Eigen vector, asserts the data is already seeded.
+	 */
+	Eigen::Ref<Vector<T, N>>
+	dataVec()
+	{
+		assert(this->seeded);
+		return this->vec;
+	}
+
+	/*!
+	 * Returns the data as an Eigen vector, asserts the data is already seeded.
+	 */
+	Eigen::Ref<const Vector<T, N>>
+	dataVec() const
+	{
+		assert(this->seeded);
+		return this->vec;
+	}
+
+	/*!
 	 * Returns the vector for you to write into and seed. Assumes you have seeded it after this function is called.
 	 */
 	VectorType &
@@ -177,6 +203,68 @@ public: // Methods
 	}
 };
 
+//! Tiny helper to provide safety-checked exclusive access to a scratch buffer.
+template <typename T> struct ExclusiveScratchBuffer
+{
+private: // Fields
+	bool locked;
+	std::vector<T> buf;
+
+public: // Methods
+	//! A single usage of an exclusive scratch buffer, with RAII to unlock
+	struct Usage : xrt::auxiliary::util::Pinned
+	{
+		ExclusiveScratchBuffer &owner;
+		std::span<T> buf;
+
+		Usage(ExclusiveScratchBuffer &owner) : owner(owner), buf(owner.buf)
+		{
+			this->owner.locked = true;
+		}
+
+		~Usage()
+		{
+			this->owner.locked = false;
+		}
+
+		T *
+		data()
+		{
+			return this->buf.data();
+		}
+
+		operator std::span<T>()
+		{
+			return this->buf;
+		}
+
+		T &
+		operator[](size_t i)
+		{
+			return this->buf[i];
+		}
+	};
+
+	ExclusiveScratchBuffer(size_t n) : locked(false), buf()
+	{
+		this->buf.resize(n);
+	}
+
+	size_t
+	size() const
+	{
+		return this->buf.size();
+	}
+
+	Usage
+	lock()
+	{
+		assert(!this->locked);
+
+		return {*this};
+	}
+};
+
 /*
  *
  * Parameter block types
@@ -220,38 +308,6 @@ template <typename T> struct WorldGravity
 	{
 		return Vector3<T>(T(0), this->gravity_mag, T(0));
 	}
-};
-
-//! A parameter block for a camera with 2 degrees of freedom, pitch and roll. Yaw is fixed to 0, and it has no position.
-template <typename T> struct PitchRoll
-{
-	static_assert(!std::is_const_v<T>,
-	              "block scalar must not be const — did a `T*` overload deduce T = const double?");
-
-	static constexpr int kNumParameters = 2;
-
-	Vector2<T> pitch_roll;
-
-	void
-	toQuaternion(Quaternion<T> &q) const
-	{
-		// @todo don't optimize on euler angles, use something without singularities.
-		//       what are the chances someone has a camera pointed 90 degrees down?
-
-		q = Quaternion<T>(Eigen::AngleAxis<T>(pitch_roll.y(), Vector3<T>::UnitZ()));
-		q *= Quaternion<T>(Eigen::AngleAxis<T>(pitch_roll.x(), Vector3<T>::UnitX()));
-	}
-
-	Eigen::Transform<T, 3, Eigen::Isometry>
-	toTransform() const
-	{
-		Quaternion<T> q;
-		this->toQuaternion(q);
-
-		return Eigen::Transform<T, 3, Eigen::Isometry>(q);
-	}
-
-	PitchRoll(Eigen::Ref<const Vector<T, kNumParameters>> parameters) : pitch_roll(parameters) {}
 };
 
 /*!
@@ -305,12 +361,6 @@ template <typename T> struct Pose
 	{
 		return Eigen::Translation<T, 3>(translation.x(), translation.y(), translation.z()) *
 		       Eigen::Transform<T, 3, Eigen::Isometry>(this->rotation);
-	}
-
-	void
-	getQuaternion(Quaternion<T> &q) const
-	{
-		q = this->rotation;
 	}
 
 	xrt_pose
@@ -442,7 +492,12 @@ struct QuaternionManifoldFunctor
 		const Eigen::Map<const Eigen::Quaternion<T>> q_x(x);
 		Eigen::Map<Eigen::Vector3<T>> result(y_minus_x);
 
-		result = quat_ln_so3(Eigen::Quaternion<T>(q_x.conjugate() * q_y));
+		auto q_d = Eigen::Quaternion<T>(q_x.conjugate() * q_y);
+		if (q_d.w() < T(0)) {
+			q_d.coeffs() = -q_d.coeffs();
+		}
+
+		result = quat_ln_so3(q_d);
 		return true;
 	}
 };
@@ -452,6 +507,60 @@ typedef ceres::AutoDiffManifold<QuaternionManifoldFunctor, 4, 3> QuaternionManif
 
 //! Pose manifold, (tX, tY, tZ), (qX, qY, qZ, qW)
 typedef ceres::ProductManifold<ceres::EuclideanManifold<3>, QuaternionManifold> PoseManifold;
+
+/*!
+ * Pose with only world-frame pitch (X) and roll (Z) free, holding position fixed,
+ * and not allowing the solve to adjust yaw directly to achieve a better fit.
+ *
+ * Yaw can move through a combination of pitch and rolling, but that's fine,
+ * it shouldn't affect the solver's ability to converge.
+ */
+struct TwoDofPoseManifoldFunctor
+{
+	template <typename T>
+	bool
+	Plus(const T *x, const T *delta_raw, T *x_plus_delta) const
+	{
+		const Eigen::Map<const Eigen::Vector2<T>> delta(delta_raw);
+
+		const Eigen::Map<const Eigen::Quaternion<T>> q(x + kPoseStateRotStart);
+		const Eigen::Map<const Eigen::Vector3<T>> t(x + kPoseStatePosStart);
+
+		Eigen::Map<Eigen::Quaternion<T>> result_q(x_plus_delta + kPoseStateRotStart);
+		Eigen::Map<Eigen::Vector3<T>> result_t(x_plus_delta + kPoseStatePosStart);
+
+		result_t = t;
+		result_q = quat_exp_so3(Eigen::Vector3<T>(delta[0], T(0), delta[1])) * q;
+		return true;
+	}
+
+	/*!
+	 * @note: This is technically wrong.. but this function is never called so it's fine!
+	 *        The difference can definitely have a Y axis component, and we're dropping that.
+	 */
+	template <typename T>
+	bool
+	Minus(const T *y, const T *x, T *y_minus_x) const
+	{
+		Eigen::Map<Eigen::Vector2<T>> result(y_minus_x);
+
+		const Eigen::Map<const Eigen::Quaternion<T>> q_y(y + kPoseStateRotStart);
+		const Eigen::Map<const Eigen::Quaternion<T>> q_x(x + kPoseStateRotStart);
+
+		auto q_d = Eigen::Quaternion<T>(q_y * q_x.conjugate());
+		if (q_d.w() < T(0)) {
+			q_d.coeffs() = -q_d.coeffs();
+		}
+
+		const Eigen::Vector3<T> w = quat_ln_so3(q_d);
+
+		result = w({0, 2}); // swizzle out the X and Z parameters
+
+		return true;
+	}
+};
+
+typedef ceres::AutoDiffManifold<TwoDofPoseManifoldFunctor, 7, 2> TwoDofPoseManifold;
 
 //! Pose plus linear velocity, (tX, tY, tZ), (qX, qY, qZ, qW), (vX, vY, vZ). 10 ambient, 9 tangent.
 typedef ceres::ProductManifold<ceres::EuclideanManifold<3>, //
@@ -558,7 +667,7 @@ constexpr int kNumLedResiduals = 2;
 constexpr double kBlobPositionSigmaPixels = 0.16;
 
 template <typename T>
-static void
+inline void
 project_led(const camera_model &params,
             const Eigen::Quaternion<T> &Q_cam_model,
             const Eigen::Vector3<T> &T_cam_model,
@@ -596,7 +705,7 @@ project_led(const camera_model &params,
 }
 
 template <typename T, typename Derived>
-static void
+inline void
 computeLedResidual(const camera_model &params,
                    const Eigen::Vector3<T> &T_cam_model,
                    const Eigen::Quaternion<T> &Q_cam_model,
@@ -653,5 +762,173 @@ computeLedResidual(const camera_model &params,
 		residual += Eigen::Vector2<T>::Constant(T(1000) * (T(0.001) - T(led_depth)));
 	}
 }
+
+/*
+ *
+ * Camera observation factors
+ *
+ */
+
+//! Huber threshold for a camera factor of @p num_residuals whitened residuals.
+inline double
+cameraHuberThreshold(int num_residuals)
+{
+	const double dof = static_cast<double>(num_residuals);
+	return std::sqrt(dof + (kCameraHuberDeltaSigmas * std::sqrt(2.0 * dof)));
+}
+
+/*!
+ * Camera factor Huber losses by residual count, made on first use. The problem borrows them,
+ * so this has to outlive it. Map nodes are stable, so the references stay valid.
+ */
+class CameraLossCache : public xrt::auxiliary::util::Pinned
+{
+public:
+	CameraLossCache() = default;
+
+	ceres::LossFunction &
+	forResidualCount(int num_residuals)
+	{
+		const auto it = this->losses.find(num_residuals);
+		if (it != this->losses.end()) {
+			return it->second;
+		}
+
+		return this->losses.try_emplace(num_residuals, cameraHuberThreshold(num_residuals)).first->second;
+	}
+
+private:
+	std::map<int, ceres::HuberLoss> losses{};
+};
+
+//! A single LED observation
+struct CameraObservationLed
+{
+	xrt_vec2 point2d;
+	xrt_vec3 point3d;
+};
+
+//! The LEDs of an observation with `num_points`, `points2d` and `points3d`.
+template <typename Observation>
+std::vector<CameraObservationLed>
+cameraObservationLeds(const Observation &observation)
+{
+	std::vector<CameraObservationLed> leds;
+	leds.reserve(observation.num_points);
+
+	for (size_t i = 0; i < observation.num_points; i++) {
+		leds.push_back({
+		    .point2d = observation.points2d[i],
+		    .point3d = observation.points3d[i],
+		});
+	}
+
+	return leds;
+}
+
+/*!
+ * Writes the whitened reprojection residuals for every LED of one observation, two per LED.
+ *
+ * The whole observation is one factor rather than one per LED, so that a pose recovered from a bad constellation
+ * match is robustified as the single mistake it is: its LEDs are individually well localized and all wrong in the
+ * same direction, which is exactly the case a per-LED loss cannot see.
+ */
+template <typename T>
+void
+computeCameraObservationResiduals(const camera_model &params,
+                                  const std::span<const CameraObservationLed> &leds,
+                                  const Eigen::Transform<T, 3, Eigen::Isometry> &predicted_T_camera_model,
+                                  T *residuals)
+{
+	const Quaternion<T> Q_cam_model(predicted_T_camera_model.rotation());
+
+	for (size_t i = 0; i < leds.size(); i++) {
+		const CameraObservationLed &led = leds[i];
+
+		const Vector2<T> blob_position_2d(T(led.point2d.x), T(led.point2d.y));
+		const Vector3<T> T_model_led(T(led.point3d.x), T(led.point3d.y), T(led.point3d.z));
+
+		Map<Vector2<T>> residual(residuals + (i * kNumLedResiduals));
+		computeLedResidual<T>(                      //
+		    params,                                 //
+		    predicted_T_camera_model.translation(), //
+		    Q_cam_model,                            //
+		    blob_position_2d,                       //
+		    T_model_led,                            //
+		    residual);                              //
+
+		residual /= T(kBlobPositionSigmaPixels);
+	}
+}
+
+//! Camera observation with a fixed-pose camera.
+struct FixedCameraObservationCostFunctor
+{
+	camera_model params;
+	std::vector<CameraObservationLed> leds;
+
+	//! Inverted once here rather than on every evaluation.
+	Eigen::Isometry3d T_camera_world;
+
+	FixedCameraObservationCostFunctor(const camera_model &params,
+	                                  std::vector<CameraObservationLed> leds,
+	                                  const xrt_pose &Tcv_world_cam)
+	    : params(params), leds(std::move(leds)),
+	      T_camera_world(isometryFromPose(Tcv_world_cam).cast<double>().inverse())
+	{}
+
+	template <typename T>
+	bool
+	operator()(const T *const keyframe_parameters, T *residuals) const
+	{
+		const Pose<T> predicted_T_world_model{
+		    Map<const Vector<T, Pose<T>::kNumParameters>>(keyframe_parameters)};
+
+		computeCameraObservationResiduals<T>(                                       //
+		    this->params,                                                           //
+		    this->leds,                                                             //
+		    this->T_camera_world.cast<T>() * predicted_T_world_model.toTransform(), //
+		    residuals);                                                             //
+
+		return true;
+	}
+};
+
+typedef ceres::AutoDiffCostFunction<FixedCameraObservationCostFunctor,        //
+                                    ceres::DYNAMIC,                           //
+                                    PoseWithVelocity<double>::kNumParameters> //
+    FixedCameraObservationCostFunction;
+
+//! Camera observation against a camera whose parameter space is a full pose.
+struct DynamicCameraObservationCostFunctor
+{
+	camera_model params;
+	std::vector<CameraObservationLed> leds;
+
+	template <typename T>
+	bool
+	operator()(const T *const keyframe_parameters, const T *const camera_parameters, T *residuals) const
+	{
+		const Pose<T> predicted_T_world_model{
+		    Map<const Vector<T, Pose<T>::kNumParameters>>(keyframe_parameters)};
+
+		const Pose<T> predicted_T_world_camera{
+		    Map<const Vector<T, Pose<T>::kNumParameters>>(camera_parameters)};
+
+		computeCameraObservationResiduals<T>(                                                         //
+		    this->params,                                                                             //
+		    this->leds,                                                                               //
+		    predicted_T_world_camera.toTransform().inverse() * predicted_T_world_model.toTransform(), //
+		    residuals);                                                                               //
+
+		return true;
+	}
+};
+
+typedef ceres::AutoDiffCostFunction<DynamicCameraObservationCostFunctor,      //
+                                    ceres::DYNAMIC,                           //
+                                    PoseWithVelocity<double>::kNumParameters, //
+                                    Pose<double>::kNumParameters>             //
+    DynamicCameraObservationCostFunction;
 
 }; // namespace xrt::tracking::constellation::optimizer

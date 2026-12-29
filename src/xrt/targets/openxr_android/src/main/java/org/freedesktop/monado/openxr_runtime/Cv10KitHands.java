@@ -23,6 +23,8 @@ final class Cv10KitHands implements AutoCloseable {
     private static final String CONFIG = "hand-config.bin";
     private static final String CONFIG_HASH = "75de7b935b0ac46b9cd32542aaaf62df806ef129b3146356cce11617ae8bdec3";
     private static final String MODEL = "SDmmm1_fp16_480_640.om";
+    private static final String SNPE_MODEL = "SDmmm1_fp16_480_640_htp.dlc";
+    private static final String SNPE_MODEL_HASH = "13fcd86da14567e912908ca2ecc19c797d58e7a8258f2739aaea7861e56ba984";
     private static final long APK_LIMIT = 512L * 1024 * 1024;
     private static final String[][] ASSETS = {
         {"libc++_shared.so", "d5d0588bbc3c1c8f25b890ba6a97694dc8fe3d4dce7fbc5204107c1342034282"},
@@ -31,18 +33,44 @@ final class Cv10KitHands implements AutoCloseable {
         {"libhcl.so", "0a1c66da42f48bbede3a5f63f4db5c89687dec9916199e088ef405fd77d1a5dc"},
         {"libhiai_hcl_model_runtime.so", "3adb6242e85ab575fe3bf91e0284b1f705af099e6963d8e64a2a015667cb8103"},
         {"libVR6Dof.so", "92020423ca33b2bf7aa147db64dfc0449aaac926d8273c6f7d595440fea49aee"},
+        {"libctrl3dof.so", "3feb7d8be965952743d461ee249cc040e9fd30f8be6067cc07f3d4ca72f6b41f"},
         {MODEL, "46977ccfdc5ad935e30d42962b79cbd252b76bd3856dfd9c6151ff062f7f7aeb"},
     };
 
     private long session;
+    private long leftImuTime, rightImuTime;
+    private long lastRawFrameNumber = -1;
+    private int monotonicFrameNumber;
 
-    private static File directory(Context context) { return new File(context.getFilesDir(), "cv10-6dof-hand-sdk"); }
+    static File directory(Context context) { return new File(context.getFilesDir(), "cv10-6dof-hand-sdk"); }
 
+    /**
+     * Whether the official optical hand tracker can run.
+     *
+     * <p>The tracker needs the OEM HiAI runtime, the OEM hand module and the SNPE model. The
+     * release build ships them inside the APK, so a fresh install is ready without importing
+     * anything by hand. This check only reads: the files are verified and unpacked into the
+     * app-private directory when the tracker is actually opened.
+     */
     static boolean configured(Context context) {
-        File folder = directory(context);
-        if (!Cv10KitAssets.available(context, new File(folder, CONFIG))) return false;
+        if (context == null || !new File(context.getApplicationInfo().nativeLibraryDir, "libhiai.so").isFile()) return false;
+        return present(context, CONFIG) && present(context, SNPE_MODEL) && allPresent(context);
+    }
+
+    /** Whether one required file is already unpacked or is bundled inside the APK. */
+    private static boolean present(Context context, String name) {
+        File stored = new File(directory(context), name);
+        if (stored.isFile()) return true;
+        try (InputStream asset = Cv10KitAssets.open(context, name)) {
+            return true;
+        } catch (IOException missing) {
+            return false;
+        }
+    }
+
+    private static boolean allPresent(Context context) {
         for (String[] asset : ASSETS) {
-            if (!Cv10KitAssets.available(context, new File(folder, asset[0]))) return false;
+            if (!present(context, asset[0])) return false;
         }
         return true;
     }
@@ -118,6 +146,18 @@ final class Cv10KitHands implements AutoCloseable {
     private static synchronized File require(Context context, String name, String expected) throws IOException {
         File folder = directory(context);
         File stored = new File(folder, name);
+        if (name.equals(SNPE_MODEL) && stored.isFile()) {
+            try {
+                verify(stored, expected);
+                return stored;
+            } catch (IOException previousModel) {
+                // Upgrade the app-private DLC when the bundled model changes.
+                // install() verifies its hash before atomically replacing it.
+                try (InputStream input = Cv10KitAssets.open(context, name)) {
+                    install(input, folder, name, expected);
+                }
+            }
+        }
         if (!stored.isFile()) {
             try (InputStream input = Cv10KitAssets.open(context, name)) {
                 install(input, folder, name, expected);
@@ -137,27 +177,51 @@ final class Cv10KitHands implements AutoCloseable {
         }
         File folder = directory(context);
         for (String[] asset : ASSETS) require(context, asset[0], asset[1]);
+        File snpeModel = require(context, SNPE_MODEL, SNPE_MODEL_HASH);
         if (parameters.length != Cv10KitHandParameters.SIZE) throw new IOException("Hand configuration must be 7224 bytes.");
         try {
             System.loadLibrary("cv10-kit-slam");
-            session = nativeOpen(folder.getAbsolutePath(), new File(folder, MODEL).getAbsolutePath(), parameters);
+            File compat = new File(context.getApplicationInfo().nativeLibraryDir, "libhiai.so");
+            if (!compat.isFile()) throw new IOException("The SNPE HiAI compatibility library is missing from this build.");
+            session = nativeOpen(folder.getAbsolutePath(), new File(folder, MODEL).getAbsolutePath(),
+                    snpeModel.getAbsolutePath(), compat.getAbsolutePath(), parameters);
         } catch (UnsatisfiedLinkError failure) {
             throw new IOException(failure.getMessage(), failure);
         }
     }
 
     void push(Cv10KitReport.Hand hand, boolean right) throws IOException {
+        // Locator head reports repeat the most recent ~100 Hz controller sample.
+        // The OEM filter requires each side's timestamp to advance; duplicates
+        // are rejected with ReceiveImu dt=0 and needlessly flood its input path.
+        if (hand.deviceNs == (right ? rightImuTime : leftImuTime)) return;
         check("Hand IMU", nativeImu(session, right, hand.deviceNs, hand.ax, hand.ay, hand.az,
                 hand.gx, hand.gy, hand.gz));
+        if (right) rightImuTime = hand.deviceNs;
+        else leftImuTime = hand.deviceNs;
     }
 
     boolean push(Cv10KitReport.StereoFrame image) throws IOException {
         Cv10KitReport.Frame frame = image.frame;
-        int result = nativeStereo(session, frame.deviceNs, (int) frame.frameNumber, frame.exposureUs,
+        int packNumber = nextFrameNumber(frame.frameNumber);
+        int result = nativeStereo(session, frame.deviceNs, packNumber, frame.exposureUs,
                 frame.frameMarker == 0, image.camera0, image.camera1, null);
-        if (result == 1) return false;
+        // The OEM module returns -1 for some alternating short-exposure frames.
+        // Treat that as a dropped frame so one rejection does not tear down the tracker.
+        if (result == 1 || result == -1 || result == -22) return false;
         check("Hand stereo", result);
         return true;
+    }
+
+    private int nextFrameNumber(long rawFrameNumber) {
+        if (lastRawFrameNumber >= 0) {
+            long delta = rawFrameNumber - lastRawFrameNumber;
+            monotonicFrameNumber += (delta > 0 && delta <= 300) ? (int) delta : 1;
+        } else {
+            monotonicFrameNumber = 1;
+        }
+        lastRawFrameNumber = rawFrameNumber;
+        return monotonicFrameNumber;
     }
 
     int poses(long deviceNs, byte[] out) { return nativePoses(session, deviceNs, out); }
@@ -201,7 +265,8 @@ final class Cv10KitHands implements AutoCloseable {
         if (handle != 0) check("Hand tracking stop/deinit", nativeClose(handle));
     }
 
-    private static native long nativeOpen(String directory, String model, byte[] parameters) throws IOException;
+    private static native long nativeOpen(String directory, String model, String snpeModel, String compatLibrary,
+            byte[] parameters) throws IOException;
     private static native int nativeImu(long session, boolean right, long ns, float ax, float ay, float az,
             float gx, float gy, float gz);
     private static native int nativeStereo(long session, long ns, int frame, int exposureUs, boolean aFrame,

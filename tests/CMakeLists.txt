@@ -6,6 +6,7 @@
 set(tests
     tests_cv10_arm
     tests_cv10_cf20_pose
+    tests_cv10_roles
     tests_cv10_touchpad
     tests_cxx_wrappers
     tests_deque
@@ -28,6 +29,7 @@ set(tests
     tests_rational
     tests_relation_chain
     tests_relation_history
+    tests_sink_bridge
     tests_space_overseer
     tests_tracking_origin
     tests_tracking_origin_id
@@ -67,6 +69,9 @@ endif()
 if(TARGET ipc_server)
 	list(APPEND tests tests_ipc_thread_shutdown)
 endif()
+if(XRT_MODULE_CONSTELLATION_TRACKING)
+	list(APPEND tests tests_constellation_quaternion_manifold)
+endif()
 
 foreach(testname ${tests})
 	add_executable(${testname} ${testname}.cpp)
@@ -81,7 +86,9 @@ endforeach()
 target_sources(tests_cv10_arm PRIVATE ../src/xrt/drivers/android/cv10_pose_models.c)
 target_include_directories(tests_cv10_arm PRIVATE ../src/xrt/drivers)
 target_include_directories(tests_cv10_cf20_pose PRIVATE ../src/xrt/drivers)
+target_include_directories(tests_cv10_roles PRIVATE ../src/xrt/drivers)
 target_include_directories(tests_cv10_touchpad PRIVATE ../src/xrt/drivers)
+target_sources(tests_cv10_roles PRIVATE ../src/xrt/drivers/android/cv10_roles.c)
 target_link_libraries(tests_cv10_arm PRIVATE aux_math)
 target_link_libraries(tests_cv10_cf20_pose PRIVATE aux_math)
 target_link_libraries(tests_cxx_wrappers PRIVATE xrt-interfaces)
@@ -97,6 +104,7 @@ target_link_libraries(tests_quatexpmap PRIVATE xrt-external-tinyceres aux_math)
 target_link_libraries(tests_rational PRIVATE aux_math)
 target_link_libraries(tests_relation_chain PRIVATE aux_math)
 target_link_libraries(tests_relation_history PRIVATE aux_math)
+target_link_libraries(tests_sink_bridge PRIVATE base_sinks)
 target_link_libraries(tests_space_overseer PRIVATE xrt-interfaces base)
 target_link_libraries(tests_tracking_origin PRIVATE xrt-interfaces)
 target_link_libraries(tests_tracking_origin_id PRIVATE xrt-interfaces)
@@ -114,6 +122,19 @@ if(XRT_BUILD_DRIVER_HANDTRACKING)
 			t_ht_mercury_kine_lm_includes
 			t_ht_mercury
 			t_ht_mercury_kine_lm
+		)
+endif()
+
+if(XRT_MODULE_CONSTELLATION_TRACKING)
+	target_link_libraries(
+		tests_constellation_quaternion_manifold
+		PRIVATE
+			xrt-interfaces
+			xrt-external-bigceres
+			tracking-includes
+			aux_math
+			aux_tracking
+			Eigen3::Eigen
 		)
 endif()
 

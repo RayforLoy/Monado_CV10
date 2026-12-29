@@ -26,4 +26,8 @@ interface ICv10PhonePad {
     void gamepad(int mode, in int[] state);
     int gamepadMode();
     boolean pairedPc();
+    // Appended last to keep transaction codes stable for older clients.
+    void swapHands();
+    int currentPhoneHand();
+    void switchPhone(int hand);
 }

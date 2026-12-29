@@ -20,6 +20,7 @@ import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.util.Log;
@@ -30,6 +31,7 @@ import androidx.annotation.Keep;
 import androidx.annotation.Nullable;
 import java.io.IOException;
 import java.util.concurrent.Executors;
+import org.freedesktop.monado.auxiliary.Cv10PhonePadHost;
 import org.freedesktop.monado.auxiliary.MonadoView;
 import org.freedesktop.monado.auxiliary.NativeCounterpart;
 import org.freedesktop.monado.auxiliary.SystemUiController;
@@ -110,7 +112,22 @@ public class Client implements ServiceConnection {
     private MonadoView appView;
     private Runnable releaseCv10RateVote;
     private Cv10ClientPhonePad phonePad;
-    private final IBinder phoneLife = new Binder();
+    private volatile Activity phonePadActivity;
+    private final IBinder phoneLife = new Binder() {
+        @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+                throws RemoteException {
+            if (code == Cv10PhonePadHost.EXIT_CURRENT_APP_TRANSACTION) {
+                Activity activity = phonePadActivity;
+                if (activity != null) {
+                    activity.runOnUiThread(() -> {
+                        if (!activity.isFinishing() && !activity.isDestroyed()) activity.finishAndRemoveTask();
+                    });
+                }
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
     private boolean closed;
     private Intent runtimeWakeIntent;
 
@@ -152,6 +169,7 @@ public class Client implements ServiceConnection {
     private void shutdown() {
         synchronized (this) {
             closed = true;
+            phonePadActivity = null;
             if (appView != null) {
                 MonadoView.removeFromWindow(appView);
                 appView = null;
@@ -208,6 +226,7 @@ public class Client implements ServiceConnection {
     @Keep
     public int blockingConnect(Context context_, String packageName) {
         Log.i(TAG, "blockingConnect");
+        phonePadActivity = context_ instanceof Activity ? (Activity) context_ : null;
 
         if (isPocketXrAppPanel(context_, packageName)) {
             Log.i(TAG, "Pocket XR app panels cannot use CV10 direct display. Use its OpenXR app screen.");
@@ -268,12 +287,22 @@ public class Client implements ServiceConnection {
                                 }
                             } catch (RemoteException e) {
                                 e.printStackTrace();
+                            } catch (Throwable t) {
+                                Log.w(TAG, "MonadoView attach failed, continuing: " + t);
                             }
 
                             if (activity != null) {
-                                systemUiController =
-                                        new SystemUiController(activity.getWindow().getDecorView());
-                                systemUiController.hide();
+                                try {
+                                    systemUiController =
+                                            new SystemUiController(activity.getWindow().getDecorView());
+                                    systemUiController.hide();
+                                } catch (Throwable t) {
+                                    // Runtime classes compiled against a newer
+                                    // Kotlin stdlib than the host app ships can
+                                    // throw NoSuchMethodError here; hiding the
+                                    // system UI is cosmetic, never fatal.
+                                    Log.w(TAG, "SystemUiController unavailable, skipping: " + t);
+                                }
                             }
                         })
                 .start();
@@ -285,14 +314,40 @@ public class Client implements ServiceConnection {
             ParcelFileDescriptor[] fds = ParcelFileDescriptor.createSocketPair();
             ours = fds[0];
             theirs = fds[1];
-            if (context_ instanceof Activity && isCv10RuntimePackage(packageName)
-                    && (!packageName.equals(context_.getPackageName()) || context_ instanceof Cv10PhonePadSurface)
-                    && MonadoView.canPresentOnCv10(context_)) {
+            boolean padGateActivity = context_ instanceof Activity;
+            boolean padGateRuntime = isCv10RuntimePackage(packageName);
+            boolean padGateContext = runtimePackageContext != null
+                    // Accept the app-context fallback used when the runtime
+                    // package is not visible to this client (Android 11+
+                    // package visibility): the pad connection binds by
+                    // explicit component, so it works without a <queries>
+                    // declaration as well.
+                    && (packageName.equals(runtimePackageContext.getPackageName())
+                        || runtimePackageContext == context);
+            boolean padGateForeign = !packageName.equals(context_.getPackageName())
+                    || context_ instanceof Cv10PhonePadSurface;
+            boolean padGatePresent = padGateActivity && MonadoView.canPresentOnCv10(context_);
+            Log.i(TAG, "Phone pad gate: activity=" + padGateActivity + " runtime=" + padGateRuntime
+                    + " context=" + padGateContext + " foreign=" + padGateForeign
+                    + " canPresent=" + padGatePresent + " package=" + packageName);
+            if (padGateActivity && padGateRuntime && padGateContext && padGateForeign
+                    && padGatePresent) {
                 ICv10PhonePad remote = monado.connectWithPhonePad(theirs, phoneLife);
                 if (remote != null) {
                     synchronized (this) {
-                        if (closed) remote.close();
-                        else phonePad = new Cv10ClientPhonePad((Activity) context_, runtimePackageContext, remote);
+                        if (closed) {
+                            remote.close();
+                        } else {
+                            try {
+                                phonePad = new Cv10ClientPhonePad((Activity) context_, runtimePackageContext, remote);
+                            } catch (Throwable t) {
+                                // Host-app classpath may lack newer Kotlin
+                                // stdlib methods the runtime classes were
+                                // compiled against; run without phone pad.
+                                Log.w(TAG, "Phone pad unavailable, continuing without it: " + t);
+                                phonePad = null;
+                            }
+                        }
                     }
                 }
             } else {
@@ -359,12 +414,23 @@ public class Client implements ServiceConnection {
                             packageName,
                             Context.CONTEXT_IGNORE_SECURITY | Context.CONTEXT_INCLUDE_CODE);
         } catch (PackageManager.NameNotFoundException e) {
-            e.printStackTrace();
-            Log.e(TAG, "bind: Could not find package " + packageName);
-            return false;
+            // Clients without <queries> entries for the runtime package
+            // (Android package visibility) land here even though the
+            // runtime is installed. Fall back to the app context and
+            // let the explicit-package bindService below try anyway;
+            // features needing runtime resources check the package name.
+            Log.w(TAG, "bind: runtime package not visible, using app context: " + packageName);
+            runtimePackageContext = context;
         }
 
         Intent intent = new Intent(BuildConfig.SERVICE_ACTION).setPackage(packageName);
+        if (runtimePackageContext == context && !packageName.equals(context.getPackageName())) {
+            // Package-invisible fallback: bind by explicit component,
+            // which Android delivers to exported services regardless of
+            // <queries> visibility (implicit resolution is filtered).
+            intent.setComponent(
+                    new ComponentName(packageName, "org.freedesktop.monado.ipc.MonadoService"));
+        }
         runtimeWakeEnabled = Build.VERSION.SDK_INT >= 36
                 && "samsung".equalsIgnoreCase(Build.MANUFACTURER)
                 && isCv10RuntimePackage(packageName)

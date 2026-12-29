@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: BSL-1.0 -->
+<paths>
+    <!-- Runtime log recordings (Cv10RuntimeLog) for the share sheet. -->
+    <external-files-path name="logs" path="logs/" />
+</paths>
