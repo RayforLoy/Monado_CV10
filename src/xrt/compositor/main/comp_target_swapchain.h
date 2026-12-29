@@ -28,6 +28,13 @@ extern "C" {
 
 struct u_pacing_compositor;
 
+struct comp_target_cv10_phase
+{
+	int64_t start_ns;
+	int64_t last_ns;
+	int64_t epoch_ns;
+};
+
 struct comp_target_cv10_submission
 {
 	uint32_t id;
@@ -59,6 +66,8 @@ struct comp_target_swapchain
 
 	struct
 	{
+		bool probe_phase;
+		struct comp_target_cv10_phase phase;
 		struct comp_target_cv10_submission frames[COMP_TARGET_CV10_FEEDBACK_HISTORY];
 		int64_t errors[COMP_TARGET_CV10_FEEDBACK_WINDOW];
 		uint32_t count;

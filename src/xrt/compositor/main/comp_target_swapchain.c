@@ -9,6 +9,7 @@
  * @ingroup comp_main
  */
 
+#include "math/m_api.h"
 #include "os/os_threading.h"
 
 #include "util/u_misc.h"
@@ -21,6 +22,10 @@
 
 #include "main/comp_compositor.h"
 #include "main/comp_target_swapchain.h"
+
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #include <assert.h>
 #include <stdlib.h>
@@ -398,6 +403,53 @@ done:
 	return true;
 }
 
+// The Pad 6 Pro's nominal 90 Hz internal clock runs at 89.90 Hz. Detect
+// that slope in actual presents before steering Android's fixed-rate pacer.
+static void
+update_cv10_phase(struct comp_target_swapchain *cts, const VkPastPresentationTimingGOOGLE *timing)
+{
+	struct comp_target_cv10_phase *phase = &cts->cv10_feedback.phase;
+	const int64_t period_ns = cts->base.c->frame_interval_ns;
+	const int64_t actual_ns = (int64_t)timing->actualPresentTime;
+	const int64_t delta_ns = actual_ns - phase->last_ns;
+	const int64_t steps = (delta_ns + period_ns / 2) / period_ns;
+	if (steps < 1 || steps > 6 || llabs(delta_ns - steps * period_ns) > U_TIME_HALF_MS_IN_NS) {
+		if (phase->epoch_ns) {
+			COMP_INFO(cts->base.c, "CV10_PHASE active=0 discontinuity");
+		}
+		phase->epoch_ns = 0;
+		phase->start_ns = actual_ns;
+	}
+	phase->last_ns = actual_ns;
+
+	const int64_t window_ns = actual_ns - phase->start_ns;
+	if (window_ns >= 90 * period_ns) {
+		const int64_t slots = (window_ns + period_ns / 2) / period_ns;
+		const int64_t measured_ns = window_ns / slots;
+		phase->start_ns = actual_ns;
+		// External-only VSync measures 11,111,145 ns. Leave that clock alone.
+		const bool drift = measured_ns >= 11119000 && measured_ns <= 11128000;
+		if (drift != (phase->epoch_ns != 0)) {
+			COMP_INFO(cts->base.c, "CV10_PHASE active=%d measured_ns=%" PRIi64, drift, measured_ns);
+			// Undo the fake pacer's 0.5 ms Vulkan present slop to recover its phase.
+			phase->epoch_ns = drift ? (int64_t)timing->desiredPresentTime + U_TIME_HALF_MS_IN_NS : 0;
+		}
+	}
+	if (!phase->epoch_ns) {
+		return;
+	}
+
+	// Aim one third of a cycle past vblank, away from the measured missed-slot
+	// region. Slew at most 100 us per sample instead of jumping a whole frame.
+	const int64_t target_ns = actual_ns - 2 * period_ns / 3;
+	const int64_t cycles = (target_ns - phase->epoch_ns + period_ns / 2) / period_ns;
+	phase->epoch_ns += cycles * period_ns;
+	const int64_t error_ns = target_ns - phase->epoch_ns;
+	const int64_t limit_ns = 100 * U_TIME_1US_IN_NS;
+	phase->epoch_ns += CLAMP(error_ns, -limit_ns, limit_ns);
+	u_pc_update_vblank_from_display_control(cts->upc, phase->epoch_ns);
+}
+
 static void
 update_cv10_scanout_offset(struct comp_target_swapchain *cts, const VkPastPresentationTimingGOOGLE *timing, int64_t now_ns)
 {
@@ -420,6 +472,10 @@ update_cv10_scanout_offset(struct comp_target_swapchain *cts, const VkPastPresen
 		cts->cv10_feedback.count = 0;
 		cts->cv10_feedback.next = 0;
 		cts->base.cv10_scanout_offset_ns = 0;
+	}
+	if (cts->cv10_feedback.probe_phase && timing->desiredPresentTime > 0 &&
+	    timing->desiredPresentTime < timing->actualPresentTime) {
+		update_cv10_phase(cts, timing);
 	}
 	cts->base.cv10_scanout_feedback_ns = now_ns;
 	cts->cv10_feedback.errors[cts->cv10_feedback.next] = error_ns;
@@ -995,6 +1051,20 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 #endif
 
 	ensure_pacer(cts, use_display_timing_if_available);
+
+#ifdef __ANDROID__
+	if (ct->c->is_cv10 && cts->timing_usage == COMP_TARGET_FORCE_FAKE_DISPLAY_TIMING) {
+		char device[PROP_VALUE_MAX] = {0};
+		__system_property_get("ro.product.device", device);
+		cts->cv10_feedback.probe_phase =
+		    strcmp(device, "liuqin") == 0 && ct->width == 3200 && ct->height == 1600 &&
+		    ct->c->frame_interval_ns == U_TIME_1S_IN_NS / 90 && vk->has_GOOGLE_display_timing &&
+		    debug_get_bool_option_cv10_scanout_feedback();
+		COMP_INFO(ct->c, "CV10_PHASE probe=%d size=%ux%u period_ns=%" PRIi64 " feedback=%d",
+		          cts->cv10_feedback.probe_phase, ct->width, ct->height, ct->c->frame_interval_ns,
+		          vk->has_GOOGLE_display_timing);
+	}
+#endif
 
 	// Done now.
 	return;
