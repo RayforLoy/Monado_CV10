@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <new>
@@ -431,6 +432,43 @@ MercuryHandPipeline::process(const std::uint8_t *raw, std::size_t size, std::int
 	out[kOutPinched] = pinch_->gate.pinched() ? 1.0f : 0.0f;
 	out[kOutPressed] = pinch_event.pressed ? 1.0f : 0.0f;
 	out[kOutReleased] = pinch_event.released ? 1.0f : 0.0f;
+
+	// Offline pinch-gate tuning aid: MERCURY_PINCH_DUMP=<path> writes one row
+	// per bright frame with the exact PinchSample fed to the gate.
+	{
+		static bool dump_checked = false;
+		static std::FILE *dump_file = nullptr;
+		if (!dump_checked) {
+			dump_checked = true;
+			const char *dump_path = std::getenv("MERCURY_PINCH_DUMP");
+			if (dump_path != nullptr && *dump_path != '\0') {
+				dump_file = std::fopen(dump_path, "w");
+				if (dump_file != nullptr) {
+					std::fprintf(dump_file,
+					             "processed,ts_ns,valid,ix,iy,iz,tx,ty,tz,wx,wy,wz,mx,my,mz,palm_width,ipx,ipy,ipz,lpx,lpy,lpz\n");
+				}
+			}
+		}
+		if (dump_file != nullptr) {
+			float ip[3] = {0.0f, 0.0f, 0.0f};
+			float lp[3] = {0.0f, 0.0f, 0.0f};
+			if (hand != nullptr) {
+				const auto ipv = to_optical(joint(*hand, XRT_HAND_JOINT_INDEX_PROXIMAL));
+				const auto lpv = to_optical(joint(*hand, XRT_HAND_JOINT_LITTLE_PROXIMAL));
+				std::memcpy(ip, ipv.data(), sizeof(ip));
+				std::memcpy(lp, lpv.data(), sizeof(lp));
+			}
+			std::fprintf(dump_file,
+			             "%d,%lld,%d,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,"
+			             "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n",
+			             processed_, (long long)sample.timestamp_ns, sample.valid ? 1 : 0,
+			             sample.index_tip[0], sample.index_tip[1], sample.index_tip[2],
+			             sample.thumb_tip[0], sample.thumb_tip[1], sample.thumb_tip[2],
+			             sample.wrist[0], sample.wrist[1], sample.wrist[2],
+			             sample.middle_proximal[0], sample.middle_proximal[1], sample.middle_proximal[2],
+			             sample.palm_width, ip[0], ip[1], ip[2], lp[0], lp[1], lp[2]);
+		}
+	}
 	out[kOutProcessed] = static_cast<float>(processed_);
 	out[kOutAccepted] = static_cast<float>(tracked_);
 	return 1;
