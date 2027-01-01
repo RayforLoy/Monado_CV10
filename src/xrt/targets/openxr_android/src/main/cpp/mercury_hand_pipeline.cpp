@@ -35,22 +35,29 @@ struct MercuryHandPipeline::PinchState
 	// OpenCV warpAffine/CLAHE), so the 3D press bound is 0.565 here; true
 	// presses in the L3 suite peak at 0.549 on this same frontend.
 	static xrt::tracking::hand::mercury::PinchGateConfig
-	config()
+	config(bool side_pinch)
 	{
 		xrt::tracking::hand::mercury::PinchGateConfig c;
 		c.enter_ratio_3d = 0.565;
 		// Side-view adaptive ratios (off by default, see hg_pinch.hpp and
 		// hand-pointer docs/l3-pinch-side-gate-2027-01-01.md). The threshold
-		// and side ratios are the offline-tuned values; enable with
-		// MERCURY_PINCH_SIDE=1 for replay/device A/B.
-		const char *side_env = std::getenv("MERCURY_PINCH_SIDE");
-		if (side_env != nullptr && *side_env != '\0' && std::strcmp(side_env, "0") != 0) {
+		// and side ratios are the offline-tuned values. On Android the switch
+		// comes from the hvrg_pinch_side global setting via nativeCreate;
+		// MERCURY_PINCH_SIDE=1 is kept for local diagnostic runs.
+		bool side = side_pinch;
+		if (!side) {
+			const char *side_env = std::getenv("MERCURY_PINCH_SIDE");
+			if (side_env != nullptr && *side_env != '\0' && std::strcmp(side_env, "0") != 0) {
+				side = true;
+			}
+		}
+		if (side) {
 			c.side_nz_threshold = 0.42;
 		}
 		return c;
 	}
 
-	PinchState() : gate(config()) {}
+	explicit PinchState(bool side_pinch) : gate(config(side_pinch)) {}
 
 	xrt::tracking::hand::mercury::PinchGate gate;
 };
@@ -229,7 +236,10 @@ MercuryHandPipeline::shutdown()
 }
 
 bool
-MercuryHandPipeline::init(const std::string &models_dir, const std::string &calibration_path, std::string *error)
+MercuryHandPipeline::init(const std::string &models_dir,
+                          const std::string &calibration_path,
+                          bool side_pinch,
+                          std::string *error)
 {
 	shutdown();
 
@@ -283,7 +293,8 @@ MercuryHandPipeline::init(const std::string &models_dir, const std::string &cali
 
 	calib_ = calib;
 	sync_ = sync;
-	pinch_ = new PinchState();
+	side_pinch_ = side_pinch;
+	pinch_ = new PinchState(side_pinch);
 	gestures_ = new GestureState();
 	left_.resize(kPlaneBytes);
 	right_.resize(kPlaneBytes);

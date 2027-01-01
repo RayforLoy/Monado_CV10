@@ -51,18 +51,20 @@ Java_org_hvrg_handpointer_MercuryBridge_nativeValidateCalibration( //
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_hvrg_handpointer_MercuryBridge_nativeCreate( //
-    JNIEnv *env, jclass, jstring models_dir, jstring calibration_path)
+    JNIEnv *env, jclass, jstring models_dir, jstring calibration_path, jboolean side_pinch)
 {
 	const std::string models = jstring_to_string(env, models_dir);
 	const std::string calibration = jstring_to_string(env, calibration_path);
+	const bool side = side_pinch == JNI_TRUE;
 	auto *pipeline = new hvrg::MercuryHandPipeline();
 	std::string error;
-	if (!pipeline->init(models, calibration, &error)) {
+	if (!pipeline->init(models, calibration, side, &error)) {
 		__android_log_print(ANDROID_LOG_ERROR, kTag, "create failed: %s", error.c_str());
 		delete pipeline;
 		return 0;
 	}
-	__android_log_print(ANDROID_LOG_INFO, kTag, "pipeline created (models=%s)", models.c_str());
+	__android_log_print(ANDROID_LOG_INFO, kTag, "pipeline created (models=%s, side_pinch=%d)", models.c_str(),
+	                    side ? 1 : 0);
 	return reinterpret_cast<jlong>(pipeline);
 }
 

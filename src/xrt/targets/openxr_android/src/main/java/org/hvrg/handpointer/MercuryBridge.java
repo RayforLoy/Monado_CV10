@@ -18,9 +18,10 @@ public final class MercuryBridge {
 
     /**
      * Creates a Mercury tracker from modelsDir (the two ONNX models) and the
-     * CV10 locator calibration file. Returns 0 on failure.
+     * CV10 locator calibration file. sidePinch enables the optional side-view
+     * adaptive pinch gate (global setting hvrg_pinch_side). Returns 0 on failure.
      */
-    public static native long nativeCreate(String modelsDir, String calibrationPath);
+    public static native long nativeCreate(String modelsDir, String calibrationPath, boolean sidePinch);
 
     /**
      * Parses a CV10 locator calibration file and checks its stereo baseline.

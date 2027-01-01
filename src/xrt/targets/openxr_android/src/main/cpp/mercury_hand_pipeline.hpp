@@ -81,7 +81,10 @@ public:
 	 * Load the locator calibration file, create the Mercury tracker and load
 	 * both ONNX models from models_dir. Returns false with *error set.
 	 */
-	bool init(const std::string &models_dir, const std::string &calibration_path, std::string *error);
+	bool init(const std::string &models_dir,
+	          const std::string &calibration_path,
+	          bool side_pinch,
+	          std::string *error);
 
 	/**
 	 * Process one raw CV10 frame.
@@ -106,6 +109,7 @@ private:
 	std::vector<std::uint8_t> left_;
 	std::vector<std::uint8_t> right_;
 
+	bool side_pinch_ = false;
 	int processed_ = 0;
 	int tracked_ = 0;
 };

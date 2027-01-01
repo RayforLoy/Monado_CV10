@@ -60,6 +60,9 @@ public final class Cv10HandTrackingService extends Service {
     // (adb shell settings put global hvrg_hand_backend mercury). MediaPipe is
     // the default and remains the fallback path.
     private static final String BACKEND_SETTING = "hvrg_hand_backend";
+    // Optional side-view adaptive pinch gate (replay default off). Set with
+    // adb shell settings put global hvrg_pinch_side 1 to enable for A/B.
+    private static final String PINCH_SIDE_SETTING = "hvrg_pinch_side";
     private static final String BACKEND_MERCURY = "mercury";
     private static final String MERCURY_ASSET_PREFIX = "mercury/";
     private static final String MERCURY_DETECTION_FILE = "grayscale_detection_160x160.onnx";
@@ -259,6 +262,17 @@ public final class Cv10HandTrackingService extends Service {
         return "mediapipe";
     }
 
+    private boolean flagSetting(String key) {
+        try {
+            String value = Settings.Global.getString(getContentResolver(), key);
+            if (value == null) return false;
+            String v = value.trim();
+            return v.equals("1") || v.equalsIgnoreCase("true") || v.equalsIgnoreCase("on");
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     private void runTracking(UsbManager usb, UsbDevice device) {
         Thread job = Thread.currentThread();
         Cv10HandUvc camera = null;
@@ -266,7 +280,8 @@ public final class Cv10HandTrackingService extends Service {
         long handle = 0;
         final String backend = backendName();
         final boolean useMercury = BACKEND_MERCURY.equals(backend);
-        Log.i(TAG, "hand backend=" + backend);
+        final boolean sidePinch = useMercury && flagSetting(PINCH_SIDE_SETTING);
+        Log.i(TAG, "hand backend=" + backend + " pinch_side=" + (sidePinch ? 1 : 0));
         try {
             File directory = new File(getFilesDir(), "cv10-hand");
             if (!directory.isDirectory() && !directory.mkdirs()) {
@@ -309,7 +324,8 @@ public final class Cv10HandTrackingService extends Service {
                 File keypoint = ensureAsset(models, MERCURY_ASSET_PREFIX + MERCURY_KEYPOINT_FILE,
                         MERCURY_KEYPOINT_FILE, MERCURY_KEYPOINT_BYTES);
                 Log.i(TAG, "Mercury models staged: " + detection.length() + " + " + keypoint.length() + " bytes");
-                handle = MercuryBridge.nativeCreate(models.getAbsolutePath(), calibrationFile.getAbsolutePath());
+                handle = MercuryBridge.nativeCreate(models.getAbsolutePath(), calibrationFile.getAbsolutePath(),
+                        sidePinch);
                 if (handle == 0) throw new IOException("Could not create the Mercury hand pipeline.");
             } else {
                 File modelFile = ensureModel(directory);
