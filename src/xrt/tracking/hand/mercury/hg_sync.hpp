@@ -39,15 +39,17 @@
 #include "util/u_frame.h"
 #include "util/u_var.h"
 
+#include <array>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 
-#include <opencv2/opencv.hpp>
+#include "hg_cv_compat.hpp"
 #include <onnxruntime_c_api.h>
 
+#include "hg_depth_filter.hpp"
 #include "kine_common.hpp"
 #include "kine_lm/lm_interface.hpp"
 
@@ -328,6 +330,9 @@ public:
 
 	struct hg_tuneable_values tuneable_values;
 
+	//! Gate 1 depth post-filter: one scalar z filter per output joint, per hand.
+	std::array<std::array<DepthOneEuroFilter, XRT_HAND_JOINT_COUNT>, 2> depth_filters = {};
+
 	HandSizeRefinement hand_size_refinement{};
 
 public:
@@ -352,6 +357,10 @@ public:
 	cCallbackDestroy(t_hand_tracking_sync *ht_sync);
 };
 
+
+//! Reads MERCURY_ENHANCE; call only on the creating thread (lazy DEBUG_GET_ONCE_* is not thread-safe).
+bool
+mercury_get_enable_enhance();
 
 void
 init_hand_detection(HandTracking *hgt, onnx_state *wrap);

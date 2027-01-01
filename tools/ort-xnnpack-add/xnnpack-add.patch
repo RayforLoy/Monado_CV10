@@ -1,0 +1,298 @@
+--- a/onnxruntime/core/providers/xnnpack/detail/node_support_checker.cc
++++ b/onnxruntime/core/providers/xnnpack/detail/node_support_checker.cc
+@@ -15,6 +15,7 @@
+ #include "core/providers/xnnpack/detail/utils.h"
+ 
+ // each operator provides a helper to check if supported
++#include "core/providers/xnnpack/math/add.h"
+ #include "core/providers/xnnpack/math/gemm.h"
+ #include "core/providers/xnnpack/math/matmul.h"
+ #include "core/providers/xnnpack/math/softmax.h"
+@@ -111,6 +112,7 @@
+       {"Resize", Resize::IsOnnxNodeSupported},
+       {"Gemm", Gemm::IsOnnxNodeSupported},
+       {"MatMul", MatMul::IsOnnxNodeSupported},
++      {"Add", Add::IsOnnxNodeSupported},
+   };
+ 
+   bool supported = false;
+--- a/onnxruntime/core/providers/xnnpack/xnnpack_execution_provider.cc
++++ b/onnxruntime/core/providers/xnnpack/xnnpack_execution_provider.cc
+@@ -40,6 +40,9 @@
+       ONNX_OPERATOR_TYPED_KERNEL_CLASS_NAME(kXnnpackExecutionProvider, Domain, Start, Type, Op)>
+ 
+ // Layout sensitive operators in NHWC domain
++class ONNX_OPERATOR_VERSIONED_KERNEL_CLASS_NAME(kXnnpackExecutionProvider, kMSInternalNHWCDomain, 13, 13, Add);
++class ONNX_OPERATOR_KERNEL_CLASS_NAME(kXnnpackExecutionProvider, kMSInternalNHWCDomain, 14, Add);
++
+ class ONNX_OPERATOR_VERSIONED_KERNEL_CLASS_NAME(kXnnpackExecutionProvider, kMSInternalNHWCDomain, 7, 9, AveragePool);
+ class ONNX_OPERATOR_VERSIONED_KERNEL_CLASS_NAME(kXnnpackExecutionProvider, kMSInternalNHWCDomain, 10, 10, AveragePool);
+ class ONNX_OPERATOR_VERSIONED_KERNEL_CLASS_NAME(kXnnpackExecutionProvider, kMSInternalNHWCDomain, 11, 18, AveragePool);
+@@ -93,6 +96,9 @@
+       BuildKernelCreateInfo<void>,  // default entry to avoid the list becoming empty after ops-reducing
+ 
+       // layout sensitive. nodes will be moved to kMSInternalNHWCDomain by layout transformation
++      KERNEL_CREATE_INFO_VERSIONED(13, 13, Add, kMSInternalNHWCDomain),
++      KERNEL_CREATE_INFO(14, Add, kMSInternalNHWCDomain),
++
+       KERNEL_CREATE_INFO_VERSIONED(7, 9, AveragePool, kMSInternalNHWCDomain),
+       KERNEL_CREATE_INFO_VERSIONED(10, 10, AveragePool, kMSInternalNHWCDomain),
+       KERNEL_CREATE_INFO_VERSIONED(11, 18, AveragePool, kMSInternalNHWCDomain),
+--- a/onnxruntime/core/optimizer/layout_transformation/layout_transformation.cc
++++ b/onnxruntime/core/optimizer/layout_transformation/layout_transformation.cc
+@@ -5,6 +5,8 @@
+ 
+ #include "core/optimizer/layout_transformation/layout_transformation.h"
+ 
++#include "core/graph/constants.h"
++
+ #include "core/common/common.h"
+ #include "core/optimizer/transpose_optimization/ort_transpose_optimization.h"
+ #include "core/optimizer/transpose_optimization/ort_optimizer_utils.h"
+@@ -67,6 +69,12 @@
+     return false;
+   }
+ 
++  // XNNPACK EP executes float Add in the internal NHWC domain so that residual
++  // adds between NHWC tensors stay inside the partition without a Transpose.
++  if (node.GetExecutionProviderType() == kXnnpackExecutionProvider && node.OpType() == "Add") {
++    return true;
++  }
++
+   const auto& layout_sensitive_ops = GetORTLayoutSensitiveOps();
+ 
+   // handle special cases
+@@ -164,6 +172,27 @@
+       // So, change the OpType to "Conv" for FusedConv.
+       std::string_view op_type = node->OpType() == "FusedConv" ? "Conv" : node->OpType();
+ 
++      // XNNPACK EP converts float Add (rank-4 operands) to NHWC as well.
++      const bool is_xnnpack_add = execution_provider.Type() == kXnnpackExecutionProvider &&
++                                  op_type == "Add";
++      if (is_xnnpack_add) {
++        bool valid_add = node->Inputs().size() == 2 && node->Outputs().size() == 1;
++        for (size_t i = 0; valid_add && i < 2; ++i) {
++          auto value_info = api_graph->GetValueInfo(node->Inputs()[i]);
++          if (!value_info) {
++            valid_add = false;
++            break;
++          }
++          auto shape = value_info->Shape();
++          if (!shape.has_value() || shape->size() != 4) {
++            valid_add = false;
++          }
++        }
++        if (!valid_add) {
++          continue;
++        }
++      }
++
+       // if already transformed then change the domain to kMSInternalNHWCDomain this way the EP
+       // knows this op is in the expected format.
+       if (node->GetAttributeIntDefault("channels_last", 0) == 1) {
+@@ -194,7 +223,11 @@
+       // Except for resize and convolution ops, all the other layout sensitive ops only require layout transformation
+       // for 0th input and output. For resize, add the other relevant inputs which need conversion. For Conv - layout
+       // transformer only converts layout for 0th input, weights should be handled by every EP.
+-      if (op_type == "Resize") {
++      if (is_xnnpack_add) {
++        // Both rank-4 operands are transposed with the same permutation so
++        // numpy broadcasting semantics are preserved by the NHWC layout.
++        WrapTransposesAroundNode(*api_graph, *node, {&input_perm, &input_perm}, {&output_perm});
++      } else if (op_type == "Resize") {
+         // Older versions of resize have a bug where ROI and Scales cannot be made empty inputs. To handle this case,
+         // we need to jump a few extra hoops to make sure its inputs are correctly handled.
+         //
+--- a/onnxruntime/core/graph/contrib_ops/internal_nhwc_onnx_schemas.cc
++++ b/onnxruntime/core/graph/contrib_ops/internal_nhwc_onnx_schemas.cc
+@@ -96,6 +96,11 @@
+ 
+   // NOTE: This should be in sync with GetLayoutSensitiveOps in
+   // /onnxruntime/core/optimizer/transpose_optimization/transpose_optimizer.cc
++  // Element-wise Add (float) is moved into the NHWC domain by the XNNPACK EP
++  // layout transformation; inference runs on the physical NHWC shapes directly.
++  REGISTER_NCHW_SCHEMA_WITH_NHWC_DOMAIN(fn, Add, 13);
++  REGISTER_NCHW_SCHEMA_WITH_NHWC_DOMAIN(fn, Add, 14);
++
+   REGISTER_NHWC_SCHEMA_WITH_ACTIVATION(fn, AveragePool, 7);
+   REGISTER_NHWC_SCHEMA_WITH_ACTIVATION(fn, AveragePool, 10);
+   REGISTER_NHWC_SCHEMA_WITH_ACTIVATION(fn, AveragePool, 11);
+--- /dev/null
++++ b/onnxruntime/core/providers/xnnpack/math/add.h
+@@ -0,0 +1,32 @@
++// Copyright (c) Microsoft Corporation. All rights reserved.
++// Licensed under the MIT License.
++
++#pragma once
++
++#include "core/providers/xnnpack/xnnpack_kernel.h"
++#include "core/providers/xnnpack/detail/utils.h"
++
++namespace onnxruntime {
++class GraphViewer;
++class NodeUnit;
++namespace xnnpack {
++
++// Element-wise Add, registered in kMSInternalNHWCDomain. The XNNPACK EP asks the
++// layout transformation to move supported Add nodes into the internal NHWC
++// domain (like Conv), so the kernel sees NHWC tensors. Addition is
++// element-wise and broadcast-compatible across a common permutation of both
++// operands, so running xnn_binary_add on NHWC shapes is equivalent to running
++// it on the logical NCHW shapes.
++class Add final : public XnnpackKernel {
++ public:
++  explicit Add(const OpKernelInfo& info);
++
++  Status Compute(OpKernelContext* ctx) const override;
++  static bool IsOnnxNodeSupported(const NodeUnit& node_unit, const GraphViewer& graph);
++
++ private:
++  XnnpackOperator op0_;
++};
++
++}  // namespace xnnpack
++}  // namespace onnxruntime
+--- /dev/null
++++ b/onnxruntime/core/providers/xnnpack/math/add.cc
+@@ -0,0 +1,141 @@
++// Copyright (c) Microsoft Corporation. All rights reserved.
++// Licensed under the MIT License.
++
++#include "core/providers/xnnpack/math/add.h"
++
++#include <algorithm>
++#include <array>
++#include <cstddef>
++#include <vector>
++
++#include "core/common/common.h"
++#include "core/providers/common.h"
++#include "core/providers/xnnpack/xnnpack_init.h"
++
++namespace onnxruntime {
++namespace xnnpack {
++
++bool Add::IsOnnxNodeSupported(const NodeUnit& node_unit, const GraphViewer& graph) {
++  // Plain float Add only. QDQ groups, adds in kMSInternalNHWCDomain (already
++  // converted), and other dtypes (fp16/int) fall back to the CPU EP.
++  if (node_unit.UnitType() == NodeUnit::Type::QDQGroup) {
++    return false;
++  }
++
++  // Add moved into the NHWC domain by the layout transformation. Require the
++  // ONNX Add-13+ schema so the internal NHWC Add schema exists.
++  if (node_unit.SinceVersion() < 13) {
++    return false;
++  }
++
++  const auto& inputs = node_unit.Inputs();
++  if (inputs.size() != 2) {
++    return false;
++  }
++
++  std::array<int64_t, 4> dims[2]{};
++  for (size_t i = 0; i < 2; ++i) {
++    const auto& arg = inputs[i].node_arg;
++    const auto* type = arg.TypeAsProto();
++    if (type == nullptr ||
++        type->tensor_type().elem_type() != ONNX_NAMESPACE::TensorProto_DataType_FLOAT) {
++      return false;
++    }
++    const auto* shape = arg.Shape();
++    if (shape == nullptr || shape->dim_size() != 4) {
++      return false;
++    }
++    for (int d = 0; d < 4; ++d) {
++      if (!shape->dim(d).has_dim_value() || shape->dim(d).dim_value() <= 0) {
++        return false;
++      }
++      dims[i][d] = shape->dim(d).dim_value();
++    }
++  }
++
++  // numpy broadcasting compatibility over the 4 axes
++  for (int d = 0; d < 4; ++d) {
++    const int64_t a = dims[0][d];
++    const int64_t b = dims[1][d];
++    if (a != b && a != 1 && b != 1) {
++      return false;
++    }
++  }
++
++  (void)graph;
++  return true;
++}
++
++Add::Add(const OpKernelInfo& info) : XnnpackKernel{info} {
++  struct xnn_operator* p = nullptr;
++  const xnn_status status = xnn_create_binary_elementwise_nd(
++      xnn_binary_add, xnn_datatype_fp32,
++      /*a_quantization=*/nullptr, /*b_quantization=*/nullptr, /*output_quantization=*/nullptr,
++      /*flags=*/0, &p);
++  ORT_ENFORCE(status == xnn_status_success,
++              "xnn_create_binary_elementwise_nd(xnn_binary_add) failed. Status:", status);
++  op0_.reset(p);
++}
++
++Status Add::Compute(OpKernelContext* ctx) const {
++  const auto* a = ctx->Input<Tensor>(0);
++  const auto* b = ctx->Input<Tensor>(1);
++  ORT_RETURN_IF_NOT(a != nullptr && b != nullptr, "Add: missing input tensor");
++
++  const auto a_dims = a->Shape().GetDims();
++  const auto b_dims = b->Shape().GetDims();
++  const size_t a_rank = a_dims.size();
++  const size_t b_rank = b_dims.size();
++  const size_t out_rank = std::max(a_rank, b_rank);
++
++  TensorShapeVector out_dims(out_rank, 1);
++  for (size_t i = 0; i < out_rank; ++i) {
++    const int64_t da = i < a_rank ? a_dims[a_rank - 1 - i] : 1;
++    const int64_t db = i < b_rank ? b_dims[b_rank - 1 - i] : 1;
++    out_dims[out_rank - 1 - i] = std::max(da, db);
++  }
++
++  Tensor* y = ctx->Output(0, TensorShape(out_dims));
++  if (y->Shape().Size() == 0) {
++    return Status::OK();
++  }
++
++  std::vector<size_t> a_shape(a_rank);
++  for (size_t i = 0; i < a_rank; ++i) {
++    a_shape[i] = static_cast<size_t>(a_dims[i]);
++  }
++  std::vector<size_t> b_shape(b_rank);
++  for (size_t i = 0; i < b_rank; ++i) {
++    b_shape[i] = static_cast<size_t>(b_dims[i]);
++  }
++
++  pthreadpool_t threadpool = GetThreadPool();
++  xnn_status status = xnn_reshape_binary_elementwise_nd(
++      op0_.get(), a_rank, a_shape.data(), b_rank, b_shape.data(), threadpool);
++  if (status != xnn_status_success) {
++    return ORT_MAKE_STATUS(ONNXRUNTIME, FAIL, "xnn_reshape_binary_elementwise_nd returned ", status);
++  }
++
++  status = xnn_setup_binary_elementwise_nd(op0_.get(), a->DataRaw(), b->DataRaw(), y->MutableDataRaw());
++  if (status != xnn_status_success) {
++    return ORT_MAKE_STATUS(ONNXRUNTIME, FAIL, "xnn_setup_binary_elementwise_nd returned ", status);
++  }
++
++  status = xnn_run_operator(op0_.get(), threadpool);
++  if (status != xnn_status_success) {
++    return ORT_MAKE_STATUS(ONNXRUNTIME, FAIL, "xnn_run_operator returned ", status);
++  }
++
++  return Status::OK();
++}
++
++ONNX_OPERATOR_VERSIONED_KERNEL_EX(Add, kMSInternalNHWCDomain, 13, 13, kXnnpackExecutionProvider,
++                                  KernelDefBuilder().TypeConstraint("T", DataTypeImpl::GetTensorType<float>()),
++                                  Add);
++
++ONNX_OPERATOR_KERNEL_EX(Add, kMSInternalNHWCDomain, 14, kXnnpackExecutionProvider,
++                        KernelDefBuilder().TypeConstraint("T", DataTypeImpl::GetTensorType<float>()),
++                        Add);
++
++}  // namespace xnnpack
++}  // namespace onnxruntime

@@ -42,21 +42,38 @@ set(ONNXRuntime_ROOT_DIR
     "${ONNXRuntime_ROOT_DIR}"
     CACHE PATH "Root to search for ONNXRuntime")
 
+# On Android, find_library/find_path are re-rooted by the NDK toolchain and do
+# not see host paths. Look directly in an extracted onnxruntime-android AAR:
+#   ${ONNXRuntime_ROOT_DIR}/headers/*.h
+#   ${ONNXRuntime_ROOT_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so
+if(ANDROID AND ONNXRuntime_ROOT_DIR)
+    if(EXISTS "${ONNXRuntime_ROOT_DIR}/headers/onnxruntime_cxx_api.h" AND
+       EXISTS "${ONNXRuntime_ROOT_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so")
+        set(ONNXRuntime_INCLUDE_DIR "${ONNXRuntime_ROOT_DIR}/headers" CACHE PATH "ONNX Runtime headers" FORCE)
+        set(ONNXRuntime_LIBRARY "${ONNXRuntime_ROOT_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so"
+            CACHE FILEPATH "ONNX Runtime library" FORCE)
+    endif()
+endif()
+
 find_package(PkgConfig)
 pkg_check_modules(PC_ONNXRuntime QUIET libonnxruntime)
 
-find_library(
-    ONNXRuntime_LIBRARY
-    NAMES onnxruntime
+if(NOT ONNXRuntime_LIBRARY)
+    find_library(
+        ONNXRuntime_LIBRARY
+        NAMES onnxruntime
     PATHS ${ONNXRuntime_ROOT_DIR}
-    PATH_SUFFIXES lib
-    HINTS ${PC_ONNXRuntime_LIBRARY_DIRS})
-find_path(
-    ONNXRuntime_INCLUDE_DIR onnxruntime_cxx_api.h
-    PATHS ${ONNXRuntime_ROOT_DIR}
-    PATH_SUFFIXES onnxruntime include include/onnxruntime onnxruntime/core/session
-                  include/onnxruntime/core/session
-    HINTS ${PC_ONNXRuntime_INCLUDE_DIRS})
+        PATH_SUFFIXES lib jni/${ANDROID_ABI} jni/arm64-v8a
+        HINTS ${PC_ONNXRuntime_LIBRARY_DIRS})
+endif()
+if(NOT ONNXRuntime_INCLUDE_DIR)
+    find_path(
+        ONNXRuntime_INCLUDE_DIR onnxruntime_cxx_api.h
+        PATHS ${ONNXRuntime_ROOT_DIR}
+        PATH_SUFFIXES onnxruntime include include/onnxruntime onnxruntime/core/session
+                      include/onnxruntime/core/session headers
+        HINTS ${PC_ONNXRuntime_INCLUDE_DIRS})
+endif()
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(

@@ -19,7 +19,7 @@ if(XRT_BUILD_DRIVER_ARDUINO)
 endif()
 
 add_library(drv_cemu STATIC ht_ctrl_emu/ht_ctrl_emu.cpp ht_ctrl_emu/ht_ctrl_emu_interface.h)
-target_link_libraries(drv_cemu PRIVATE xrt-interfaces aux_util)
+target_link_libraries(drv_cemu PRIVATE xrt-interfaces tracking-includes aux_util)
 list(APPEND ENABLED_HEADSET_DRIVERS drv_cemu)
 
 if(XRT_BUILD_DRIVER_BLUBUR_S1)
@@ -511,6 +511,7 @@ if(XRT_BUILD_DRIVER_ANDROID)
 		drv_android STATIC android/android_prober.c android/android_prober.h
 				   android/cv10_device.c android/cv10_device.h
 				   android/cv10_controller.c android/cv10_controller.h android/cv10_gamepad.c
+				   android/cv10_hand.c android/cv10_hand.h
 				   android/cv10_pose_models.c android/cv10_pose_models.h
 		)
 	target_link_libraries(

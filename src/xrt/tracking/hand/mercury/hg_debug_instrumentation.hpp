@@ -38,11 +38,16 @@ struct hg_tuneable_values
 	bool scribble_keypoint_model_outputs = false;
 	bool scribble_optimizer_outputs = true;
 	bool always_run_detection_model = false;
+	//! Cached from MERCURY_ENHANCE on the main thread during init; read by detection workers.
+	bool enable_enhance = true;
 	bool optimize_hand_size = true;
 	int max_num_outside_view = 6;
-	size_t num_frames_before_display = 10;
+	uint64_t num_frames_before_display = 10;
 	bool enable_pose_predicted_input = true;
 	bool enable_framerate_based_smoothing = false;
+	//! Gate 1: smooth only the output joints' depth (z) axis, x/y untouched.
+	bool enable_depth_smoothing = true;
+	struct u_var_draggable_f32 depth_min_cutoff_hz;
 
 	// Stuff that's only really useful for dataset playback:
 	bool detection_model_in_both_views = false;

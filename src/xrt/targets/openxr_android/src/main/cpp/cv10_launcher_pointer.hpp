@@ -104,19 +104,24 @@ struct Pointer
 	XrVector3f ring_center{};
 	float ring_size = 0;
 	bool near_hit = false;
+	bool hover = false;
 };
 
 inline Pointer
-pointer_geometry(const Aim &aim, const PanelHit &hit)
+pointer_geometry(const Aim &aim, const PanelHit &hit, bool hover)
 {
 	const auto start = aim.origin + aim.forward * 0.035f;
 	constexpr float far_distance = 7.0f;
 	const float distance = dot(hit.point - aim.origin, aim.forward);
 	if (hit.valid && distance < far_distance) {
-		return {distance > 0.035f ? start : aim.origin, hit.point, hit.point, 0.24f, true};
+		const auto beam_start = distance > 0.035f ? start : aim.origin;
+		// Pull the ring 1 cm toward the viewer so it never z-fights the panel.
+		const auto ring_center = hit.point - aim.forward * 0.01f;
+		// Hovering an interactive target grows the ring; empty panel space keeps a small ring.
+		return {beam_start, hit.point, ring_center, hover ? 0.22f : 0.10f, true, hover};
 	}
 	const auto far_point = aim.origin + aim.forward * far_distance;
-	return {start, far_point, far_point, 0.06f, false};
+	return {start, far_point, far_point, 0.06f, false, false};
 }
 
 } // namespace cv10_launcher

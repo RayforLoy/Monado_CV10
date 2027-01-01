@@ -1,0 +1,4 @@
+# local build outputs and fetched ONNX Runtime Android AAR
+build*/
+third_party/
+__pycache__/

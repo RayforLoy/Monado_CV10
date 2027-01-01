@@ -27,6 +27,8 @@
 #include "util/u_distortion_mesh.h"
 #include "util/u_config_json.h"
 
+#include "hand/mercury/hg_pinch.hpp"
+
 #include "ht_ctrl_emu_interface.h"
 
 #include <assert.h>
@@ -37,6 +39,9 @@
 static const float cm2m = 0.01f;
 
 DEBUG_GET_ONCE_LOG_OPTION(cemu_log, "CEMU_LOG", U_LOGGING_TRACE)
+// Gate 1 Mercury dual-ratio pinch gate; set to 1 for the pre-2026-12-23
+// absolute-distance decide() (2 cm / 4 cm) as an A/B on the same capture.
+DEBUG_GET_ONCE_BOOL_OPTION(cemu_legacy_pinch, "CEMU_LEGACY_PINCH", false)
 
 #define CEMU_TRACE(d, ...) U_LOG_XDEV_IFL_T(&d->base, d->sys->log_level, __VA_ARGS__)
 #define CEMU_DEBUG(d, ...) U_LOG_XDEV_IFL_D(&d->base, d->sys->log_level, __VA_ARGS__)
@@ -84,6 +89,13 @@ struct cemu_device
 	enum xrt_input_name ht_input_name;
 
 	struct xrt_tracking_origin tracking_origin;
+
+	//! Gate 1 dual-ratio pinch gate (owned; allocated with new).
+	xrt::tracking::hand::mercury::PinchGate *pinch_gate;
+	//! Last hand sample timestamp fed to the gate (update_inputs can run at the
+	//! display rate while hand tracking updates at 15 Hz).
+	int64_t last_pinch_hand_ts_ns;
+	bool legacy_pinch;
 };
 
 xrt_quat
@@ -158,6 +170,9 @@ cemu_device_destroy(struct xrt_device *xdev)
 {
 	struct cemu_device *dev = cemu_device(xdev);
 	struct cemu_system *system = dev->sys;
+
+	delete dev->pinch_gate;
+	dev->pinch_gate = nullptr;
 
 	// Remove the variable tracking.
 	u_device_free(&system->out_hand[dev->hand_index]->base);
@@ -429,25 +444,73 @@ cemu_device_update_inputs(struct xrt_device *xdev)
 	struct cemu_system *sys = dev->sys;
 
 	struct xrt_hand_joint_set joint_set;
-	int64_t noop;
+	int64_t hand_ts_ns = 0;
 
 	xrt_result_t xret = xrt_device_get_hand_tracking(dev->sys->in_hand, dev->ht_input_name, os_monotonic_get_ns(),
-	                                                 &joint_set, &noop);
+	                                                 &joint_set, &hand_ts_ns);
 	U_LOG_CHK_AND_RET(sys->log_level, xret, "xrt_device_get_hand_tracking");
 
 	if (!joint_set.is_active) {
+		if (dev->pinch_gate != nullptr) {
+			dev->pinch_gate->reset();
+			dev->last_pinch_hand_ts_ns = 0;
+		}
 		xdev->inputs[CEMU_INDEX_PINCH_BOOL].value.boolean = false;
 		xdev->inputs[CEMU_INDEX_PINCH_FLOAT].value.vec1.x = 0.f;
 		return XRT_SUCCESS;
 	}
 
-	decide(joint_set.values.hand_joint_set_default[XRT_HAND_JOINT_INDEX_TIP].relation.pose.position,
-	       joint_set.values.hand_joint_set_default[XRT_HAND_JOINT_THUMB_TIP].relation.pose.position,
-	       &xdev->inputs[CEMU_INDEX_PINCH_BOOL].value.boolean);
+	bool pinched = false;
+	if (dev->legacy_pinch || dev->pinch_gate == nullptr) {
+		decide(joint_set.values.hand_joint_set_default[XRT_HAND_JOINT_INDEX_TIP].relation.pose.position,
+		       joint_set.values.hand_joint_set_default[XRT_HAND_JOINT_THUMB_TIP].relation.pose.position,
+		       &pinched);
+	} else {
+		// Gate 1: dual-ratio pinch gate (image-plane gap/palm AND 3D gap/palm),
+		// see hand/mercury/hg_pinch.hpp. Feed it once per new hand sample: the
+		// gate's median window and refractory count samples, not rendered frames.
+		if (hand_ts_ns != dev->last_pinch_hand_ts_ns) {
+			dev->last_pinch_hand_ts_ns = hand_ts_ns;
+			const auto &joints = joint_set.values.hand_joint_set_default;
+			const auto &it = joints[XRT_HAND_JOINT_INDEX_TIP].relation.pose.position;
+			const auto &tt = joints[XRT_HAND_JOINT_THUMB_TIP].relation.pose.position;
+			const auto &wr = joints[XRT_HAND_JOINT_WRIST].relation.pose.position;
+			const auto &mp = joints[XRT_HAND_JOINT_MIDDLE_PROXIMAL].relation.pose.position;
+			const auto &ip = joints[XRT_HAND_JOINT_INDEX_PROXIMAL].relation.pose.position;
+			const auto &lp = joints[XRT_HAND_JOINT_LITTLE_PROXIMAL].relation.pose.position;
+
+			xrt::tracking::hand::mercury::PinchSample sample;
+			sample.valid = true;
+			sample.timestamp_ns = hand_ts_ns;
+			sample.index_tip[0] = it.x;
+			sample.index_tip[1] = it.y;
+			sample.index_tip[2] = it.z;
+			sample.thumb_tip[0] = tt.x;
+			sample.thumb_tip[1] = tt.y;
+			sample.thumb_tip[2] = tt.z;
+			sample.wrist[0] = wr.x;
+			sample.wrist[1] = wr.y;
+			sample.wrist[2] = wr.z;
+			sample.middle_proximal[0] = mp.x;
+			sample.middle_proximal[1] = mp.y;
+			sample.middle_proximal[2] = mp.z;
+			sample.index_proximal[0] = ip.x;
+			sample.index_proximal[1] = ip.y;
+			sample.index_proximal[2] = ip.z;
+			sample.little_proximal[0] = lp.x;
+			sample.little_proximal[1] = lp.y;
+			sample.little_proximal[2] = lp.z;
+			sample.palm_width = m_vec3_len(lp - ip);
+			dev->pinch_gate->update(sample);
+		}
+		pinched = dev->pinch_gate->pinched();
+	}
+
+	xdev->inputs[CEMU_INDEX_PINCH_BOOL].value.boolean = pinched;
 
 	// For now, all other inputs are off - detecting any gestures more complicated than pinch is too unreliable for
 	// now.
-	if (xdev->inputs[CEMU_INDEX_PINCH_BOOL].value.boolean) {
+	if (pinched) {
 		xdev->inputs[CEMU_INDEX_PINCH_FLOAT].value.vec1.x = 1.0f;
 	} else {
 		xdev->inputs[CEMU_INDEX_PINCH_FLOAT].value.vec1.x = 0.0f;
@@ -485,6 +548,9 @@ cemu_devices_create(struct xrt_device *head, struct xrt_device *hands, struct xr
 		cemud[i] = U_DEVICE_ALLOCATE(struct cemu_device, flags, CEMU_NUM_INPUTS, 0);
 
 		cemud[i]->sys = system;
+		cemud[i]->pinch_gate = new xrt::tracking::hand::mercury::PinchGate();
+		cemud[i]->last_pinch_hand_ts_ns = 0;
+		cemud[i]->legacy_pinch = debug_get_bool_option_cemu_legacy_pinch();
 
 		cemud[i]->base.tracking_origin = hands->tracking_origin;
 

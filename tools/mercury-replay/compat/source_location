@@ -1,0 +1,39 @@
+// Shim for AppleClang 14 / macOS 13, whose libc++ predates <source_location>.
+// Monado only uses std::source_location::current() to tag assertion messages,
+// so a location that reports nothing is enough to get the code to build; it
+// says nothing about where the call came from.
+#pragma once
+
+#include <cstdint>
+
+namespace std {
+
+struct source_location {
+    static constexpr source_location
+    current() noexcept
+    {
+        return source_location{};
+    }
+    constexpr const char *
+    file_name() const noexcept
+    {
+        return "unknown";
+    }
+    constexpr const char *
+    function_name() const noexcept
+    {
+        return "unknown";
+    }
+    constexpr std::uint_least32_t
+    line() const noexcept
+    {
+        return 0;
+    }
+    constexpr std::uint_least32_t
+    column() const noexcept
+    {
+        return 0;
+    }
+};
+
+}  // namespace std

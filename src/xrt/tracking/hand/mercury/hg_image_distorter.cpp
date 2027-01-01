@@ -8,7 +8,6 @@
  */
 
 #include <cmath>
-#include <opencv2/core.hpp>
 #include <stdio.h>
 
 #include <string>
@@ -25,9 +24,8 @@
 #include "util/u_logging.h"
 #include "tracking/t_tracking.h"
 
-#include "tracking/t_calibration_opencv.hpp"
+#include "hg_cv_compat.hpp"
 #include <iostream>
-#include <opencv2/opencv.hpp>
 
 #include "math/m_eigen_interop.hpp"
 #include "hg_sync.hpp"

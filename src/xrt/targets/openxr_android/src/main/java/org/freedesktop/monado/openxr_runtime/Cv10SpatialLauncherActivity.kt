@@ -41,6 +41,36 @@ import org.freedesktop.monado.ipc.Cv10PhonePadSurface
 private const val PANEL_WIDTH = 1280
 private const val PANEL_HEIGHT = 720
 
+// Panel pixels of slop around each hit rectangle, picking the nearest target center.
+private const val TARGET_TOLERANCE = 12f
+
+private fun targetIndexAt(targets: List<RectF>, x: Float, y: Float): Int {
+    if (targets.isEmpty()) return -1
+    val canvasX = (x + 1f) * PANEL_WIDTH / 2f
+    // intersect_panel already outputs Y-down panel coordinates (-1 top, +1 bottom).
+    val canvasY = (y + 1f) * PANEL_HEIGHT / 2f
+    var best = -1
+    var bestDistance = Float.MAX_VALUE
+    for (index in targets.indices) {
+        val bounds = targets[index]
+        if (canvasX < bounds.left - TARGET_TOLERANCE ||
+            canvasX > bounds.right + TARGET_TOLERANCE ||
+            canvasY < bounds.top - TARGET_TOLERANCE ||
+            canvasY > bounds.bottom + TARGET_TOLERANCE
+        ) {
+            continue
+        }
+        val dx = canvasX - bounds.centerX()
+        val dy = canvasY - bounds.centerY()
+        val distance = dx * dx + dy * dy
+        if (distance < bestDistance) {
+            bestDistance = distance
+            best = index
+        }
+    }
+    return best
+}
+
 /** An offline OpenXR app picker that runs in a separate client process. */
 class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
     private lateinit var controls: TextView
@@ -58,6 +88,10 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
     private var pendingLaunch: Cv10AppEntry? = null
     private var renderState: SpatialLauncherState? = null
     private var hitTargets = emptyList<HitTarget>()
+    private var hoveredTarget = -1
+    private val hoverPanelUpdate = Runnable {
+        if (renderState?.ready == true) updatePanel()
+    }
     private var cf20Connected = false
     private var resumed = false
     private var controllerInputSince = Long.MAX_VALUE
@@ -224,6 +258,16 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
                 onPointerClick = { x, y ->
                     runOnUiThread { if (canUseController()) confirm(x, y) }
                 },
+                onPointerHover = { index ->
+                    runOnUiThread {
+                        if (hoveredTarget != index) {
+                            hoveredTarget = index
+                            // Coalesce rapid hover changes into one panel redraw.
+                            controls.removeCallbacks(hoverPanelUpdate)
+                            controls.postDelayed(hoverPanelUpdate, 60)
+                        }
+                    }
+                },
                 onControllerBack = { runOnUiThread { if (canUseController()) close() } },
             )
         renderState = state
@@ -327,9 +371,8 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
 
     private fun confirm(x: Float, y: Float) {
         if (renderState?.ready != true || closing || x !in -1f..1f || y !in -1f..1f) return
-        val canvasX = (x + 1f) * PANEL_WIDTH / 2f
-        val canvasY = (y + 1f) * PANEL_HEIGHT / 2f
-        hitTargets.firstOrNull { it.bounds.contains(canvasX, canvasY) }?.action?.invoke()
+        val index = targetIndexAt(hitTargets.map { it.bounds }, x, y)
+        if (index >= 0) hitTargets[index].action.invoke()
     }
 
     override fun setPhonePadInput(input: Cv10PhonePadSurface.Input?) {
@@ -406,6 +449,14 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
             canvas.drawText(text, 0, text.length, x, y - (paint.ascent() + paint.descent()) / 2, paint)
         }
 
+        fun outline(rect: RectF, radius: Float) {
+            paint.color = ACCENT
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 6f
+            canvas.drawRoundRect(rect, radius, radius, paint)
+            paint.style = Paint.Style.FILL
+        }
+
         fun button(value: Int, rect: RectF, active: Boolean, action: (() -> Unit)? = null) {
             val fill = if (active) ACCENT else if (action != null) TILE else DISABLED
             rounded(rect, 17f, fill)
@@ -418,7 +469,11 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
                 if (active) DARK_TEXT else if (action != null) Color.WHITE else MUTED,
                 true,
             )
-            if (action != null) targets.add(HitTarget(rect, action))
+            if (action != null) {
+                val index = targets.size
+                targets.add(HitTarget(rect, action))
+                if (index == hoveredTarget) outline(rect, 17f)
+            }
         }
 
         canvas.drawColor(BACKGROUND)
@@ -444,7 +499,9 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
             val left = if (entries.size == 1) (PANEL_WIDTH - tileWidth) / 2f else 48f + (index % 2) * 602f
             val top = if (entries.size == 1) (PANEL_HEIGHT - tileHeight) / 2f else 132f + (index / 2) * 147f
             val rect = RectF(left, top, left + tileWidth, top + tileHeight)
-            rounded(rect, 20f, TILE)
+            val targetIndex = targets.size
+            val hovered = targetIndex == hoveredTarget
+            rounded(rect, 20f, if (hovered) TILE_HOVER else TILE)
             val icon = try {
                 packageManager.getActivityIcon(app.component)
             } catch (_: PackageManager.NameNotFoundException) {
@@ -461,6 +518,7 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
             }
             label(app.label, textLeft, rect.centerY() - 16f, textRight - textLeft, 36f, Color.WHITE, true)
             label(app.component.packageName, textLeft, rect.centerY() + 24f, rect.right - 24f - textLeft, 22f, MUTED, ellipsis = TextUtils.TruncateAt.MIDDLE)
+            if (hovered) outline(rect, 20f)
             targets.add(HitTarget(rect) {
                 directLaunch.select(app) { close(app) }
             })
@@ -496,6 +554,7 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
         private val BACKGROUND = Color.rgb(18, 24, 36)
         private val PHONE_BACKGROUND = Color.rgb(14, 19, 28)
         private val TILE = Color.rgb(42, 55, 77)
+        private val TILE_HOVER = Color.rgb(58, 78, 106)
         private val DISABLED = Color.rgb(27, 36, 51)
         private val MUTED = Color.rgb(185, 203, 225)
         private val ACCENT = Color.rgb(147, 231, 207)
@@ -507,6 +566,7 @@ class Cv10SpatialLauncherActivity : Activity(), Cv10PhonePadSurface {
 @Keep
 internal class SpatialLauncherState(
     private val onPointerClick: (Float, Float) -> Unit = { _, _ -> },
+    private val onPointerHover: (Int) -> Unit = {},
     private val onControllerBack: () -> Unit = {},
     private val onReady: () -> Unit,
 ) {
@@ -529,11 +589,11 @@ internal class SpatialLauncherState(
         pointerTargets = bounds
     }
 
-    fun pointerTarget(x: Float, y: Float): Boolean {
-        val canvasX = (x + 1f) * PANEL_WIDTH / 2f
-        val canvasY = (y + 1f) * PANEL_HEIGHT / 2f
-        return pointerTargets.any { it.contains(canvasX, canvasY) }
-    }
+    fun pointerTargetIndex(x: Float, y: Float): Int = targetIndexAt(pointerTargets, x, y)
+
+    fun pointerTarget(x: Float, y: Float): Boolean = pointerTargetIndex(x, y) >= 0
+
+    fun pointerHover(index: Int) = onPointerHover(index)
 
     fun pointerClick(x: Float, y: Float) = onPointerClick(x, y)
 
