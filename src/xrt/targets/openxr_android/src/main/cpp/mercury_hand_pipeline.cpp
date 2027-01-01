@@ -39,6 +39,14 @@ struct MercuryHandPipeline::PinchState
 	{
 		xrt::tracking::hand::mercury::PinchGateConfig c;
 		c.enter_ratio_3d = 0.565;
+		// Side-view adaptive ratios (off by default, see hg_pinch.hpp and
+		// hand-pointer docs/l3-pinch-side-gate-2027-01-01.md). The threshold
+		// and side ratios are the offline-tuned values; enable with
+		// MERCURY_PINCH_SIDE=1 for replay/device A/B.
+		const char *side_env = std::getenv("MERCURY_PINCH_SIDE");
+		if (side_env != nullptr && *side_env != '\0' && std::strcmp(side_env, "0") != 0) {
+			c.side_nz_threshold = 0.42;
+		}
 		return c;
 	}
 
@@ -357,6 +365,8 @@ MercuryHandPipeline::process(const std::uint8_t *raw, std::size_t size, std::int
 		std::memcpy(sample.thumb_tip, thumb_tip.data(), sizeof(sample.thumb_tip));
 		std::memcpy(sample.wrist, wrist.data(), sizeof(sample.wrist));
 		std::memcpy(sample.middle_proximal, middle_prox.data(), sizeof(sample.middle_proximal));
+		std::memcpy(sample.index_proximal, index_prox.data(), sizeof(sample.index_proximal));
+		std::memcpy(sample.little_proximal, little_prox.data(), sizeof(sample.little_proximal));
 		const float wx = index_prox[0] - little_prox[0];
 		const float wy = index_prox[1] - little_prox[1];
 		const float wz = index_prox[2] - little_prox[2];

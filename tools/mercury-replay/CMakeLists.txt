@@ -80,3 +80,8 @@ set_target_properties(mercury-replay PROPERTIES
 add_executable(mercury-gesture-test gesture_test.cpp)
 target_include_directories(mercury-gesture-test PRIVATE
     "${MONADO_ROOT}/src/xrt/tracking/hand/mercury")
+
+# Pure header test for hg_pinch.hpp (front gate + optional side-view gate).
+add_executable(mercury-pinch-test pinch_gate_test.cpp)
+target_include_directories(mercury-pinch-test PRIVATE
+    "${MONADO_ROOT}/src/xrt/tracking/hand/mercury")

@@ -61,6 +61,18 @@ struct PinchGateConfig
 	/// Missing-frame coasting: frames and duration before a press is given up.
 	int min_missing_frames = 1;
 	double max_missing_ms = 450.0;
+	/// Optional side-view (edge-on palm) adaptive ratios, disabled by default:
+	/// side_nz_threshold <= 0 keeps the front ratios for every frame.
+	/// When > 0 and |palm_normal . optical_axis| < threshold for the current
+	/// sample (palm normal from index/little/middle proximal points), these
+	/// looser ratios replace the front enter/release ratios. Tuned offline on
+	/// the L3 12-clip suite (hand-pointer docs/l3-pinch-side-gate-2027-01-01.md):
+	/// 07/08 side clips 3/3+3/3 with 01-04 12/12, 10 2/2 and 09/11/12 0 FP.
+	double side_nz_threshold = 0.0;
+	double side_enter_ratio_image = 0.58;
+	double side_release_ratio_image = 0.64;
+	double side_enter_ratio_3d = 0.80;
+	double side_release_ratio_3d = 0.90;
 };
 
 /// One hand sample in metres, Monado/OpenXR local frame (z is the optical axis).
@@ -71,6 +83,10 @@ struct PinchSample
 	float thumb_tip[3] = {0.0f, 0.0f, 0.0f};
 	float wrist[3] = {0.0f, 0.0f, 0.0f};
 	float middle_proximal[3] = {0.0f, 0.0f, 0.0f};
+	/// Palm points used only for the optional side-view gate (palm normal).
+	/// Leaving them zero/equal makes the sample non-side (front ratios).
+	float index_proximal[3] = {0.0f, 0.0f, 0.0f};
+	float little_proximal[3] = {0.0f, 0.0f, 0.0f};
 	/// Metres, > 0 enables the folded-index gate (e.g. index proximal to little proximal).
 	float palm_width = 0.0f;
 	int64_t timestamp_ns = 0;
@@ -153,15 +169,37 @@ public:
 		const double gap = median_of(gaps_, gap_count_);
 		const double image_gap = median_of(image_gaps_, gap_count_);
 
+		bool side = false;
+		if (config_.side_nz_threshold > 0.0) {
+			const double ax = static_cast<double>(sample.index_proximal[0]) - sample.middle_proximal[0];
+			const double ay = static_cast<double>(sample.index_proximal[1]) - sample.middle_proximal[1];
+			const double az = static_cast<double>(sample.index_proximal[2]) - sample.middle_proximal[2];
+			const double bx = static_cast<double>(sample.little_proximal[0]) - sample.middle_proximal[0];
+			const double by = static_cast<double>(sample.little_proximal[1]) - sample.middle_proximal[1];
+			const double bz = static_cast<double>(sample.little_proximal[2]) - sample.middle_proximal[2];
+			const double nx = ay * bz - az * by;
+			const double ny = az * bx - ax * bz;
+			const double nz = ax * by - ay * bx;
+			const double nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+			if (std::isfinite(nlen) && nlen > 1e-12) {
+				side = std::fabs(nz) / nlen < config_.side_nz_threshold;
+			}
+		}
+
 		Gate gate;
 		gate.enter_mm = config_.enter_mm;
 		gate.release_mm = config_.release_mm;
 		gate.image_active = false;
 		if (palm_mm >= config_.min_palm_length_mm) {
-			gate.enter_mm = config_.enter_ratio_3d * palm_mm;
-			gate.release_mm = config_.release_ratio_3d * palm_mm;
-			gate.enter_image_mm = config_.enter_ratio_image * palm_mm;
-			gate.release_image_mm = config_.release_ratio_image * palm_mm;
+			const double enter_ratio_3d = side ? config_.side_enter_ratio_3d : config_.enter_ratio_3d;
+			const double release_ratio_3d = side ? config_.side_release_ratio_3d : config_.release_ratio_3d;
+			const double enter_ratio_image = side ? config_.side_enter_ratio_image : config_.enter_ratio_image;
+			const double release_ratio_image =
+			    side ? config_.side_release_ratio_image : config_.release_ratio_image;
+			gate.enter_mm = enter_ratio_3d * palm_mm;
+			gate.release_mm = release_ratio_3d * palm_mm;
+			gate.enter_image_mm = enter_ratio_image * palm_mm;
+			gate.release_image_mm = release_ratio_image * palm_mm;
 			gate.image_active = true;
 		}
 

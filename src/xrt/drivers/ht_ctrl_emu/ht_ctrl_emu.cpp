@@ -494,6 +494,12 @@ cemu_device_update_inputs(struct xrt_device *xdev)
 			sample.middle_proximal[0] = mp.x;
 			sample.middle_proximal[1] = mp.y;
 			sample.middle_proximal[2] = mp.z;
+			sample.index_proximal[0] = ip.x;
+			sample.index_proximal[1] = ip.y;
+			sample.index_proximal[2] = ip.z;
+			sample.little_proximal[0] = lp.x;
+			sample.little_proximal[1] = lp.y;
+			sample.little_proximal[2] = lp.z;
 			sample.palm_width = m_vec3_len(lp - ip);
 			dev->pinch_gate->update(sample);
 		}
